@@ -137,7 +137,7 @@
   var LEGACY_DOCUMENTS_KEY = "hl_archive_data_v1";
   var LEGACY_DEPARTMENTS_KEY = "hl_archive_departments_v1";
 
-  var CURRENT_APP_VERSION = "1.0.61";
+  var CURRENT_APP_VERSION = "1.0.62";
 
   var notificationPollTimer = null;
   var updateCheckTimer = null;
@@ -157,23 +157,8 @@
   /* ========================================================================
      الحالة العامة
      ======================================================================== */
-  var state = {
-    user: null,
-    currentPage: "dashboard",
-    uploadMaxMb: 25,
-    selectedDocIds: new Set(),
-    activeTicketId: null,
-    tickets: [],
-    notifications: [],
-    unreadNotificationsCount: 0,
-    seenNotificationIds: new Set(),
-    hasFetchedNotificationsOnce: false,
-    departments: [],
-    userFormDepartments: [],
-    fileTypes: [],
-    activeExtensions: [],
-    fileTypesFilter: { q: "", category: "" },
-    views: {
+  function getDefaultViews() {
+    return {
       dashboard: { page: 1, pageSize: 8, q: "", sort: "createdAt", order: "desc", total: 0 },
       incoming: { page: 1, pageSize: 10, q: "", sort: "date", order: "desc", total: 0 },
       outgoing: { page: 1, pageSize: 10, q: "", sort: "date", order: "desc", total: 0 },
@@ -204,7 +189,48 @@
       },
       users: { page: 1, pageSize: 10, q: "", role: "", isActive: "", total: 0 },
       audit: { page: 1, pageSize: 20, action: "", entityType: "", dateFrom: "", dateTo: "", total: 0 }
-    },
+    };
+  }
+
+  function resetViews() {
+    state.views = getDefaultViews();
+  }
+
+  function getView(viewName) {
+    if (!state.views || typeof state.views !== "object") {
+      state.views = getDefaultViews();
+    }
+    if (!state.views[viewName]) {
+      var defaults = getDefaultViews();
+      state.views[viewName] = defaults[viewName] || {
+        page: 1,
+        pageSize: 10,
+        q: "",
+        sort: "createdAt",
+        order: "desc",
+        total: 0
+      };
+    }
+    return state.views[viewName];
+  }
+
+  var state = {
+    user: null,
+    currentPage: "dashboard",
+    uploadMaxMb: 25,
+    selectedDocIds: new Set(),
+    activeTicketId: null,
+    tickets: [],
+    notifications: [],
+    unreadNotificationsCount: 0,
+    seenNotificationIds: new Set(),
+    hasFetchedNotificationsOnce: false,
+    departments: [],
+    userFormDepartments: [],
+    fileTypes: [],
+    activeExtensions: [],
+    fileTypesFilter: { q: "", category: "" },
+    views: getDefaultViews(),
     editingDocumentId: null,
     editingUserId: null,
     detailDocumentId: null,
@@ -611,6 +637,7 @@
     var session = await api.get("/auth/session");
     api.setCsrfToken(session.csrfToken);
     state.user = session.user;
+    resetViews();
     showApp();
     applyRoleUI();
     showPage("dashboard");
@@ -650,6 +677,7 @@
       });
       api.setCsrfToken(result.csrfToken);
       state.user = result.user;
+      resetViews();
       el("loginPassword").value = "";
       showApp();
       applyRoleUI();
@@ -685,7 +713,7 @@
     state.notifications = [];
     state.seenNotificationIds = new Set();
     state.tickets = [];
-    state.views = {};
+    resetViews();
     state.departments = [];
     state.fileTypes = [];
     state.pendingFiles = [];
@@ -943,7 +971,7 @@
 
     if (count > 0) {
       bar.classList.remove("is-hidden");
-      var isShowingDeleted = Boolean(state.views.archive && state.views.archive.includeDeleted);
+      var isShowingDeleted = Boolean(getView("archive").includeDeleted);
       if (isAdmin() && isShowingDeleted) {
         if (restoreBtn) restoreBtn.classList.remove("is-hidden");
         if (purgeBtn) purgeBtn.classList.remove("is-hidden");
@@ -1150,26 +1178,29 @@
   }
 
   function documentQuery(viewName) {
-    var view = state.views[viewName];
+    var view = getView(viewName);
+    var qVal = (view && typeof view.q === "string") ? view.q : "";
+    var pageVal = (view && view.page) || 1;
+    var pageSizeVal = (view && view.pageSize) || 10;
     if (viewName === "incoming" || viewName === "outgoing") {
       return {
-        q: view.q,
+        q: qVal,
         type: viewName,
-        sort: view.sort || "date",
-        order: view.order || "desc",
-        page: view.page,
-        pageSize: view.pageSize
+        sort: (view && view.sort) || "date",
+        order: (view && view.order) || "desc",
+        page: pageVal,
+        pageSize: pageSizeVal
       };
     }
     if (viewName === "other") {
       var otherQuery = {
-        q: view.q,
-        sort: view.sort || "date",
-        order: view.order || "desc",
-        page: view.page,
-        pageSize: view.pageSize
+        q: qVal,
+        sort: (view && view.sort) || "date",
+        order: (view && view.order) || "desc",
+        page: pageVal,
+        pageSize: pageSizeVal
       };
-      if (view.type) {
+      if (view && view.type) {
         otherQuery.type = view.type;
       } else {
         otherQuery.types = "other,minutes,proposal,report,other_attachments";
@@ -1178,45 +1209,45 @@
     }
     if (viewName === "other_attachments") {
       return {
-        q: view.q,
+        q: qVal,
         type: "other_attachments",
-        departmentId: isAdmin() ? view.departmentId : undefined,
-        dateFrom: view.dateFrom,
-        dateTo: view.dateTo,
-        sort: view.sort || "createdAt",
-        order: view.order || "desc",
-        page: view.page,
-        pageSize: view.pageSize
+        departmentId: isAdmin() ? (view && view.departmentId) : undefined,
+        dateFrom: (view && view.dateFrom) || undefined,
+        dateTo: (view && view.dateTo) || undefined,
+        sort: (view && view.sort) || "createdAt",
+        order: (view && view.order) || "desc",
+        page: pageVal,
+        pageSize: pageSizeVal
       };
     }
     if (viewName === "dashboard") {
       return {
-        q: view.q,
+        q: qVal,
         sort: "createdAt",
         order: "desc",
-        page: view.page,
-        pageSize: view.pageSize
+        page: pageVal,
+        pageSize: (view && view.pageSize) || 8
       };
     }
     return {
-      q: view.q,
-      type: view.type,
+      q: qVal,
+      type: (view && view.type) || undefined,
       // الموظف لا يرسل departmentId إطلاقاً: الخادم يشتق النطاق من
       // department_id الحالي في قاعدة البيانات، فلا تؤثر أي حالة قديمة
       // في المتصفح ولا يمكن فرض إدارة أخرى عبر المرشِّح.
-      departmentId: isAdmin() ? view.departmentId : undefined,
-      dateFrom: view.dateFrom,
-      dateTo: view.dateTo,
-      sort: view.sort,
-      order: view.order,
-      includeDeleted: isAdmin() && view.includeDeleted ? true : undefined,
-      page: view.page,
-      pageSize: view.pageSize
+      departmentId: isAdmin() ? (view && view.departmentId) : undefined,
+      dateFrom: (view && view.dateFrom) || undefined,
+      dateTo: (view && view.dateTo) || undefined,
+      sort: (view && view.sort) || "createdAt",
+      order: (view && view.order) || "desc",
+      includeDeleted: isAdmin() && view && view.includeDeleted ? true : undefined,
+      page: pageVal,
+      pageSize: pageSizeVal
     };
   }
 
   async function loadDocumentsView(viewName) {
-    var view = state.views[viewName];
+    var view = getView(viewName);
     var table = el(viewName + "Table") || el("otherAttachmentsTable");
     if (!table) return;
     renderLoading(table, "جارٍ تحميل المعاملات…");
@@ -2713,16 +2744,17 @@
      المستخدمون (للمدير)
      ======================================================================== */
   async function loadUsers() {
-    var view = state.views.users;
+    var view = getView("users");
     var table = el("usersTable");
+    if (!table) return;
     renderLoading(table, "جارٍ تحميل المستخدمين…");
     try {
       var data = await api.get("/users", {
-        q: view.q,
-        role: view.role,
-        isActive: view.isActive === "" ? undefined : view.isActive,
-        page: view.page,
-        pageSize: view.pageSize
+        q: (view && view.q) || undefined,
+        role: (view && view.role) || undefined,
+        isActive: !view || view.isActive === "" ? undefined : view.isActive,
+        page: (view && view.page) || 1,
+        pageSize: (view && view.pageSize) || 10
       });
       view.total = data.total;
       view.page = data.page;
@@ -3113,17 +3145,18 @@
      سجل التدقيق (للمدير)
      ======================================================================== */
   async function loadAudit() {
-    var view = state.views.audit;
+    var view = getView("audit");
     var table = el("auditTable");
+    if (!table) return;
     renderLoading(table, "جارٍ تحميل السجل…");
     try {
       var data = await api.get("/audit", {
-        action: view.action,
-        entityType: view.entityType,
-        dateFrom: view.dateFrom,
-        dateTo: view.dateTo,
-        page: view.page,
-        pageSize: view.pageSize
+        action: (view && view.action) || undefined,
+        entityType: (view && view.entityType) || undefined,
+        dateFrom: (view && view.dateFrom) || undefined,
+        dateTo: (view && view.dateTo) || undefined,
+        page: (view && view.page) || 1,
+        pageSize: (view && view.pageSize) || 20
       });
       view.total = data.total;
       view.page = data.page;
@@ -4945,10 +4978,10 @@
     searchBindings.forEach(function (binding) {
       var elem = el(binding[0]);
       if (!elem) return;
-      var view = state.views[binding[1]];
       elem.addEventListener(
         "input",
         debounce(function () {
+          var view = getView(binding[1]);
           view.q = elem.value.trim();
           view.page = 1;
           if (binding[1] === "users") loadUsers();
@@ -4965,9 +4998,11 @@
       ["sortFilter", "sort"]
     ];
     archiveSelects.forEach(function (binding) {
-      el(binding[0]).addEventListener("change", function () {
-        var view = state.views.archive;
-        var value = el(binding[0]).value;
+      var filterEl = el(binding[0]);
+      if (!filterEl) return;
+      filterEl.addEventListener("change", function () {
+        var view = getView("archive");
+        var value = filterEl.value;
         if (binding[1] === "sort") {
           var parts = value.split(":");
           view.sort = parts[0];
@@ -4981,8 +5016,9 @@
     });
     if (el("otherTypeFilter")) {
       el("otherTypeFilter").addEventListener("change", function () {
-        state.views.other.type = el("otherTypeFilter").value;
-        state.views.other.page = 1;
+        var view = getView("other");
+        view.type = el("otherTypeFilter").value;
+        view.page = 1;
         loadDocumentsView("other");
       });
     }
@@ -4994,7 +5030,7 @@
       var sortSelect = el(binding[0]);
       if (!sortSelect) return;
       sortSelect.addEventListener("change", function () {
-        var view = state.views[binding[1]];
+        var view = getView(binding[1]);
         var parts = sortSelect.value.split(":");
         view.sort = parts[0] || "date";
         view.order = parts[1] || "desc";
@@ -5002,48 +5038,53 @@
         loadDocumentsView(binding[1]);
       });
     });
-    el("includeDeletedFilter").addEventListener("change", function () {
-      state.views.archive.includeDeleted = el("includeDeletedFilter").checked;
-      state.views.archive.page = 1;
-      if (state.selectedDocIds) state.selectedDocIds.clear();
-      updateBatchActionBar();
-      loadDocumentsView("archive");
-    });
+    if (el("includeDeletedFilter")) {
+      el("includeDeletedFilter").addEventListener("change", function () {
+        var view = getView("archive");
+        view.includeDeleted = el("includeDeletedFilter").checked;
+        view.page = 1;
+        if (state.selectedDocIds) state.selectedDocIds.clear();
+        updateBatchActionBar();
+        loadDocumentsView("archive");
+      });
+    }
 
     var otherAttDept = el("other_attachmentsDeptFilter") || el("otherAttachmentsDeptFilter");
     if (otherAttDept) {
       otherAttDept.addEventListener("change", function () {
-        state.views.other_attachments.departmentId = otherAttDept.value;
-        state.views.other_attachments.page = 1;
+        var view = getView("other_attachments");
+        view.departmentId = otherAttDept.value;
+        view.page = 1;
         loadDocumentsView("other_attachments");
       });
     }
-    el("clearArchiveFilters").addEventListener("click", function () {
-      el("archiveSearch").value = "";
-      el("typeFilter").value = "";
-      el("departmentFilter").value = "";
-      el("dateFromFilter").value = "";
-      el("dateToFilter").value = "";
-      el("sortFilter").value = "date:desc";
-      el("includeDeletedFilter").checked = false;
-      if (el("emptyTrashButton")) el("emptyTrashButton").classList.add("is-hidden");
-      if (state.selectedDocIds) state.selectedDocIds.clear();
-      updateBatchActionBar();
-      state.views.archive = {
-        page: 1,
-        pageSize: 10,
-        q: "",
-        type: "",
-        departmentId: "",
-        dateFrom: "",
-        dateTo: "",
-        sort: "date",
-        order: "desc",
-        includeDeleted: false,
-        total: 0
-      };
-      loadDocumentsView("archive");
-    });
+    if (el("clearArchiveFilters")) {
+      el("clearArchiveFilters").addEventListener("click", function () {
+        el("archiveSearch").value = "";
+        el("typeFilter").value = "";
+        el("departmentFilter").value = "";
+        el("dateFromFilter").value = "";
+        el("dateToFilter").value = "";
+        el("sortFilter").value = "date:desc";
+        if (el("includeDeletedFilter")) el("includeDeletedFilter").checked = false;
+        if (el("emptyTrashButton")) el("emptyTrashButton").classList.add("is-hidden");
+        if (state.selectedDocIds) state.selectedDocIds.clear();
+        updateBatchActionBar();
+        var view = getView("archive");
+        view.page = 1;
+        view.pageSize = 10;
+        view.q = "";
+        view.type = "";
+        view.departmentId = "";
+        view.dateFrom = "";
+        view.dateTo = "";
+        view.sort = "date";
+        view.order = "desc";
+        view.includeDeleted = false;
+        view.total = 0;
+        loadDocumentsView("archive");
+      });
+    }
 
     document.addEventListener("change", function (event) {
       if (event.target && event.target.id === "selectAllDocs") {
@@ -5183,16 +5224,22 @@
       loadDepartmentListPage();
     });
 
-    el("usersRoleFilter").addEventListener("change", function () {
-      state.views.users.role = el("usersRoleFilter").value;
-      state.views.users.page = 1;
-      loadUsers();
-    });
-    el("usersStatusFilter").addEventListener("change", function () {
-      state.views.users.isActive = el("usersStatusFilter").value;
-      state.views.users.page = 1;
-      loadUsers();
-    });
+    if (el("usersRoleFilter")) {
+      el("usersRoleFilter").addEventListener("change", function () {
+        var view = getView("users");
+        view.role = el("usersRoleFilter").value;
+        view.page = 1;
+        loadUsers();
+      });
+    }
+    if (el("usersStatusFilter")) {
+      el("usersStatusFilter").addEventListener("change", function () {
+        var view = getView("users");
+        view.isActive = el("usersStatusFilter").value;
+        view.page = 1;
+        loadUsers();
+      });
+    }
 
     var auditInputs = [
       ["auditActionFilter", "action"],
@@ -5201,15 +5248,18 @@
       ["auditDateTo", "dateTo"]
     ];
     auditInputs.forEach(function (binding) {
+      var auditEl = el(binding[0]);
+      if (!auditEl) return;
       var handler = function () {
-        state.views.audit[binding[1]] = el(binding[0]).value.trim();
-        state.views.audit.page = 1;
+        var view = getView("audit");
+        view[binding[1]] = auditEl.value.trim();
+        view.page = 1;
         loadAudit();
       };
       if (binding[1] === "action" || binding[1] === "entityType") {
-        el(binding[0]).addEventListener("input", debounce(handler, 300));
+        auditEl.addEventListener("input", debounce(handler, 300));
       } else {
-        el(binding[0]).addEventListener("change", handler);
+        auditEl.addEventListener("change", handler);
       }
     });
     el("auditRefreshButton").addEventListener("click", loadAudit);
@@ -5365,6 +5415,7 @@
       }
       state.user = null;
       api.setCsrfToken(null);
+      resetViews();
       showLogin();
     });
     bindEvents();
