@@ -137,7 +137,7 @@
   var LEGACY_DOCUMENTS_KEY = "hl_archive_data_v1";
   var LEGACY_DEPARTMENTS_KEY = "hl_archive_departments_v1";
 
-  var CURRENT_APP_VERSION = "1.0.63";
+  var CURRENT_APP_VERSION = "1.0.64";
 
   var notificationPollTimer = null;
   var updateCheckTimer = null;
@@ -578,11 +578,19 @@
      ======================================================================== */
   function showLogin() {
     el("loginScreen").classList.remove("is-hidden");
+    if (el("setupScreen")) el("setupScreen").classList.add("is-hidden");
+    el("app").hidden = true;
+  }
+
+  function showSetup() {
+    el("loginScreen").classList.add("is-hidden");
+    if (el("setupScreen")) el("setupScreen").classList.remove("is-hidden");
     el("app").hidden = true;
   }
 
   function showApp() {
     el("loginScreen").classList.add("is-hidden");
+    if (el("setupScreen")) el("setupScreen").classList.add("is-hidden");
     el("app").hidden = false;
   }
 
@@ -665,6 +673,51 @@
       return true;
     } catch (error) {
       return false;
+    }
+  }
+
+  async function doSetupAdmin(event) {
+    event.preventDefault();
+    var button = el("setupSubmit");
+    var message = el("setupMessage");
+    message.textContent = "";
+
+    var password = el("setupPassword").value;
+    var confirmPassword = el("setupConfirmPassword").value;
+    if (password !== confirmPassword) {
+      message.textContent = "كلمتا المرور غير متطابقتين.";
+      return;
+    }
+
+    setBusy(button, true, "جارٍ إنشاء الحساب…");
+    try {
+      var empNum = el("setupEmployeeNumber").value.trim();
+      var payload = {
+        username: el("setupUsername").value.trim(),
+        displayName: el("setupDisplayName").value.trim(),
+        password: password
+      };
+      if (empNum) payload.employeeNumber = empNum;
+
+      var result = await api.post("/auth/setup-admin", payload);
+      api.setCsrfToken(result.csrfToken);
+      state.user = result.user;
+      resetViews();
+      el("setupPassword").value = "";
+      el("setupConfirmPassword").value = "";
+      showApp();
+      applyRoleUI();
+      showPage("dashboard");
+      loadActiveFileTypes();
+      loadSystemSettings();
+      checkForUpdates();
+      fetchNotifications();
+      startBackgroundPollers();
+      toast("تم إنشاء حساب المدير الأول بنجاح. مرحباً " + result.user.displayName + "!");
+    } catch (error) {
+      message.textContent = errorMessage(error);
+    } finally {
+      setBusy(button, false);
     }
   }
 
@@ -4552,6 +4605,9 @@
   function bindEvents() {
     initDateControls();
     initNotificationSystem();
+    if (el("setupForm")) {
+      el("setupForm").addEventListener("submit", doSetupAdmin);
+    }
     el("loginForm").addEventListener("submit", doLogin);
     el("logoutButton").addEventListener("click", doLogout);
 
@@ -5428,7 +5484,16 @@
       await loadSession();
       checkUrlHash();
     } catch (error) {
-      showLogin();
+      try {
+        var setupStatus = await api.get("/auth/setup-status");
+        if (setupStatus && setupStatus.needsSetup) {
+          showSetup();
+        } else {
+          showLogin();
+        }
+      } catch (setupError) {
+        showLogin();
+      }
     } finally {
       el("bootScreen").classList.add("is-hidden");
     }

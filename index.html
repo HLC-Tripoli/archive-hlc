@@ -6,7 +6,7 @@
     <title>أرشيف هاتف ليبيا الإلكتروني</title>
     <meta name="theme-color" content="#f4f6f9" />
     <script src="./js/theme-pre.js"></script>
-    <link rel="stylesheet" href="./css/style.css?v=1.0.63" />
+    <link rel="stylesheet" href="./css/style.css?v=1.0.64" />
     <link rel="icon" href="./img/logo.svg" />
     <meta name="referrer" content="same-origin" />
   </head>
@@ -1228,6 +1228,70 @@
       </div>
     </div>
 
+    <!-- شاشة الإعداد الأولي (إنشاء أول مدير عند خلو القاعدة) -->
+    <div id="setupScreen" class="login-screen is-hidden">
+      <div class="login-box">
+        <div class="login-logo"><img src="./img/logo.svg" alt="" /></div>
+        <h1 data-i18n="setup_title">إعداد المنظومة لأول مرة</h1>
+        <p data-i18n="setup_subtitle">أنشئ حساب مدير المنظومة الأول للبدء</p>
+        <form id="setupForm">
+          <label for="setupUsername" data-i18n="setup_username_label">اسم المستخدم</label>
+          <input
+            id="setupUsername"
+            type="text"
+            data-i18n-placeholder="setup_username_placeholder"
+            placeholder="مثال: admin"
+            autocomplete="username"
+            autocapitalize="none"
+            spellcheck="false"
+            minlength="2"
+            maxlength="64"
+            required
+          />
+          <label for="setupDisplayName" data-i18n="setup_display_name_label">الاسم الكامل</label>
+          <input
+            id="setupDisplayName"
+            type="text"
+            data-i18n-placeholder="setup_display_name_placeholder"
+            placeholder="مثال: مدير المنظومة"
+            minlength="2"
+            maxlength="120"
+            required
+          />
+          <label for="setupEmployeeNumber" data-i18n="setup_employee_number_label">الرقم الوظيفي (اختياري)</label>
+          <input
+            id="setupEmployeeNumber"
+            type="text"
+            data-i18n-placeholder="setup_employee_number_placeholder"
+            placeholder="مثال: 0000"
+            maxlength="64"
+          />
+          <label for="setupPassword" data-i18n="setup_password_label">كلمة المرور</label>
+          <input
+            id="setupPassword"
+            type="password"
+            data-i18n-placeholder="setup_password_placeholder"
+            placeholder="8 أحرف على الأقل (حرف كبير وصغير ورقم)"
+            autocomplete="new-password"
+            required
+          />
+          <label for="setupConfirmPassword" data-i18n="setup_confirm_password_label">تأكيد كلمة المرور</label>
+          <input
+            id="setupConfirmPassword"
+            type="password"
+            data-i18n-placeholder="setup_confirm_password_placeholder"
+            placeholder="أعد إدخال كلمة المرور"
+            autocomplete="new-password"
+            required
+          />
+          <button type="submit" class="button login-button" id="setupSubmit" data-i18n="setup_submit">
+            إنشاء حساب المدير والبدء
+          </button>
+          <p id="setupMessage" class="login-message"></p>
+        </form>
+      </div>
+    </div>
+
     <!-- شريط الإجراءات الجماعية (المعاملات المحددة) -->
     <div id="batchActionBar" class="batch-action-bar is-hidden">
       <div class="batch-action-info">
@@ -1243,8 +1307,8 @@
     </div>
 
     <script src="./js/theme.js"></script>
-    <script src="./js/api.js?v=1.0.63"></script>
-    <script src="./js/i18n.js?v=1.0.63"></script>
-    <script src="./js/script.js?v=1.0.63"></script>
+    <script src="./js/api.js?v=1.0.64"></script>
+    <script src="./js/i18n.js?v=1.0.64"></script>
+    <script src="./js/script.js?v=1.0.64"></script>
   </body>
 </html>

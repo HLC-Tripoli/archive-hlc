@@ -489,3 +489,68 @@ test('login attempts are rate limited', async () => {
     await disposeTestContext(limited);
   }
 });
+
+test('first-time setup-status and setup-admin work only when no active admin exists', async () => {
+  const ctx = await createTestContext();
+  try {
+    // 1. Admin already exists in seeded test context -> needsSetup: false
+    const statusBefore = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/setup-status',
+    });
+    assert.equal(statusBefore.statusCode, 200);
+    assert.deepEqual(statusBefore.json(), { needsSetup: false });
+
+    const blockedSetup = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/setup-admin',
+      payload: {
+        username: 'secondadmin',
+        displayName: 'Second Admin',
+        password: 'StrongPassword123',
+      },
+    });
+    assert.equal(blockedSetup.statusCode, 409);
+
+    // 2. Remove all admin users -> needsSetup: true
+    await ctx.pool.query("DELETE FROM users WHERE role = 'admin'");
+
+    const statusEmpty = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/setup-status',
+    });
+    assert.equal(statusEmpty.statusCode, 200);
+    assert.deepEqual(statusEmpty.json(), { needsSetup: true });
+
+    // 3. Create first admin via setup-admin -> 201 + logged in
+    const setupRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/setup-admin',
+      payload: {
+        username: 'firstadmin',
+        displayName: 'First Admin',
+        employeeNumber: '9001',
+        password: 'StrongPassword123',
+      },
+    });
+    assert.equal(setupRes.statusCode, 201);
+    const body = setupRes.json() as { user: { username: string; role: string }; csrfToken: string };
+    assert.equal(body.user.username, 'firstadmin');
+    assert.equal(body.user.role, 'admin');
+    assert.ok(body.csrfToken);
+
+    // 4. Subsequent setup-admin is blocked with 409
+    const secondAttempt = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/setup-admin',
+      payload: {
+        username: 'anotheradmin',
+        displayName: 'Another Admin',
+        password: 'StrongPassword123',
+      },
+    });
+    assert.equal(secondAttempt.statusCode, 409);
+  } finally {
+    await disposeTestContext(ctx);
+  }
+});

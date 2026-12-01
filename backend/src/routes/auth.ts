@@ -18,6 +18,8 @@ import {
   SESSION_COOKIE_NAME,
 } from '../services/sessions.js';
 import {
+  countActiveAdmins,
+  createUser,
   findUserByIdentifier,
   getUserById,
   setUserPassword,
@@ -46,6 +48,92 @@ const LOGIN_BODY_SCHEMA = {
 
 export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): void {
   const { pool, config, guards } = deps;
+
+  app.get('/auth/setup-status', async () => {
+    const adminCount = await countActiveAdmins(pool);
+    return { needsSetup: adminCount === 0 };
+  });
+
+  app.post(
+    '/auth/setup-admin',
+    {
+      config: { rateLimit: { max: config.rateLimits.loginMax, timeWindow: '5 minutes' } },
+      schema: {
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['username', 'displayName', 'password'],
+          properties: {
+            username: { type: 'string', minLength: 2, maxLength: 64 },
+            displayName: { type: 'string', minLength: 2, maxLength: 120 },
+            employeeNumber: { type: 'string', maxLength: 64 },
+            password: { type: 'string', minLength: 1, maxLength: 200 },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const body = request.body as {
+        username: string;
+        displayName: string;
+        employeeNumber?: string;
+        password: string;
+      };
+      const auditContext = {
+        ip: request.ip,
+        userAgent: (request.headers['user-agent'] ?? '') || null,
+      };
+
+      validatePassword(body.password);
+      const passwordHash = await hashPassword(body.password);
+
+      const created = await withTransaction(pool, async (client) => {
+        await client.query('SELECT pg_advisory_xact_lock(918273645)');
+        const adminCount = await countActiveAdmins(client);
+        if (adminCount > 0) {
+          throw new ApiError(
+            409,
+            'SETUP_ALREADY_COMPLETED',
+            'تم إعداد حساب المدير مسبقاً ولا يمكن إعادة تشغيل الإعداد.',
+          );
+        }
+
+        const user = await createUser(client, {
+          username: body.username.trim(),
+          displayName: body.displayName.trim(),
+          employeeNumber: body.employeeNumber?.trim() || null,
+          role: 'admin',
+          passwordHash,
+        });
+
+        await writeAudit(
+          client,
+          {
+            actorUserId: user.id,
+            actorUsername: user.username,
+            action: 'user.setup_admin',
+            entityType: 'user',
+            entityId: user.id,
+            details: { username: user.username, role: 'admin' },
+          },
+          auditContext,
+        );
+
+        const session = await createSession(client, user.id, {
+          ttlHours: config.sessionTtlHours,
+          ip: auditContext.ip,
+          userAgent: auditContext.userAgent,
+        });
+        return { user, session };
+      });
+
+      reply.setCookie(SESSION_COOKIE_NAME, created.session.token, guards.sessionCookieOptions);
+      return reply.code(201).send({
+        user: created.user,
+        csrfToken: created.session.csrfToken,
+      });
+    },
+  );
 
   app.post(
     '/auth/login',
