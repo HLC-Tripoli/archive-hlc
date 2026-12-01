@@ -137,7 +137,7 @@
   var LEGACY_DOCUMENTS_KEY = "hl_archive_data_v1";
   var LEGACY_DEPARTMENTS_KEY = "hl_archive_departments_v1";
 
-  var CURRENT_APP_VERSION = "1.0.62";
+  var CURRENT_APP_VERSION = "1.0.63";
 
   var notificationPollTimer = null;
   var updateCheckTimer = null;
@@ -593,6 +593,10 @@
     document.querySelectorAll(".admin-only").forEach(function (node) {
       node.classList.toggle("is-hidden", !admin);
     });
+    var sidebarVersion = el("sidebarVersion");
+    if (sidebarVersion) {
+      sidebarVersion.textContent = admin ? "v" + CURRENT_APP_VERSION : "v1.0";
+    }
     document.querySelectorAll("[data-requires-department]").forEach(function (node) {
       node.disabled = blocked;
       node.title = blocked ? departmentAccessMessage() : "";
