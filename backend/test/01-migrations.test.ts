@@ -64,6 +64,7 @@ test('schema is created from scratch, applied once, and migrations are idempoten
     '0012_notifications.sql',
     '0013_ticket_message_attachments.sql',
     '0014_file_versions_and_history.sql',
+    '0015_custody_document_type.sql',
   ]);
 
   const { rows } = await pool.query<{ table_name: string }>(
@@ -157,6 +158,7 @@ test('schema is created from scratch, applied once, and migrations are idempoten
     '0012_notifications.sql',
     '0013_ticket_message_attachments.sql',
     '0014_file_versions_and_history.sql',
+    '0015_custody_document_type.sql',
   ]);
 });
 
@@ -194,6 +196,7 @@ test('employee-number migration preserves existing users and leaves their number
       '0012_notifications.sql',
       '0013_ticket_message_attachments.sql',
       '0014_file_versions_and_history.sql',
+    '0015_custody_document_type.sql',
     ]);
 
     const preserved = await pool.query<{
@@ -293,6 +296,7 @@ test('department migration preserves existing departments, users, documents, and
       '0012_notifications.sql',
       '0013_ticket_message_attachments.sql',
       '0014_file_versions_and_history.sql',
+    '0015_custody_document_type.sql',
     ]);
 
     const preserved = await pool.query<{
@@ -391,6 +395,7 @@ test('sequence-number migration preserves existing documents and files and leave
       '0012_notifications.sql',
       '0013_ticket_message_attachments.sql',
       '0014_file_versions_and_history.sql',
+    '0015_custody_document_type.sql',
     ]);
 
     const preserved = await pool.query<{
