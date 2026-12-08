@@ -6,7 +6,7 @@
     <title>أرشيف هاتف ليبيا الإلكتروني</title>
     <meta name="theme-color" content="#f4f6f9" />
     <script src="./js/theme-pre.js"></script>
-    <link rel="stylesheet" href="./css/style.css?v=1.0.64" />
+    <link rel="stylesheet" href="./css/style.css?v=1.0.65" />
     <link rel="icon" href="./img/logo.svg" />
     <meta name="referrer" content="same-origin" />
   </head>
@@ -40,6 +40,9 @@
         </button>
         <button class="menu" data-page="other" type="button">
           📁 <span data-i18n="nav_other">مراسلات أخرى</span>
+        </button>
+        <button class="menu custody-only is-hidden" data-page="custody" type="button">
+          📦 <span data-i18n="nav_custody">العُهدة</span>
         </button>
         <button class="menu" data-page="archive" type="button">
           🗄️ <span data-i18n="nav_archive">الأرشيف الإلكتروني</span>
@@ -254,6 +257,45 @@
             </div>
             <div id="incomingTable"></div>
             <div class="pager" id="incomingPager"></div>
+          </div>
+        </section>
+
+        <!-- العُهدة (خاص بمكتب الشؤون الإدارية والمدير) -->
+        <section id="custody" class="page">
+          <div class="panel">
+            <div class="panel-heading">
+              <div>
+                <h2 data-i18n="custody_title">العُهدة — الشؤون الإدارية</h2>
+                <p data-i18n="custody_desc">تسجيل ومتابعة العُهد والمستندات الخاصة بمكتب الشؤون الإدارية.</p>
+              </div>
+              <button
+                class="button"
+                type="button"
+                data-open-document="custody"
+                data-requires-department
+                data-i18n="add_custody"
+              >
+                + إضافة عُهدة
+              </button>
+            </div>
+            <div class="toolbar">
+              <input
+                type="search"
+                id="custodySearch"
+                data-i18n-placeholder="search_custody_placeholder"
+                placeholder="ابحث بالرقم الإشاري، الموضوع، أو رقم التسلسل"
+              />
+              <select id="custodySortFilter" class="filter-select" data-i18n-title="sort_title" title="الترتيب">
+                <option value="date:desc" data-i18n="sort_newest">الأحدث أولاً</option>
+                <option value="date:asc" data-i18n="sort_oldest">الأقدم أولاً</option>
+                <option value="reference:asc" data-i18n="sort_ref_asc">الرقم الإشاري (تصاعدي)</option>
+                <option value="reference:desc" data-i18n="sort_ref_desc">الرقم الإشاري (تنازلي)</option>
+                <option value="sequenceNumber:asc" data-i18n="sort_seq_asc">رقم التسلسل (تصاعدي)</option>
+                <option value="sequenceNumber:desc" data-i18n="sort_seq_desc">رقم التسلسل (تنازلي)</option>
+              </select>
+            </div>
+            <div id="custodyTable"></div>
+            <div class="pager" id="custodyPager"></div>
           </div>
         </section>
 
@@ -1307,8 +1349,8 @@
     </div>
 
     <script src="./js/theme.js"></script>
-    <script src="./js/api.js?v=1.0.64"></script>
-    <script src="./js/i18n.js?v=1.0.64"></script>
-    <script src="./js/script.js?v=1.0.64"></script>
+    <script src="./js/api.js?v=1.0.65"></script>
+    <script src="./js/i18n.js?v=1.0.65"></script>
+    <script src="./js/script.js?v=1.0.65"></script>
   </body>
 </html>

@@ -148,6 +148,14 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
       }
       const includeDeleted = access.isAdmin ? query.includeDeleted : false;
 
+      if (
+        query.type === 'custody' &&
+        !access.isAdmin &&
+        request.authUser!.departmentName !== 'الشؤون الإدارية'
+      ) {
+        throw ApiError.forbidden('هذا القسم مخصص لإدارة الشؤون الإدارية ومدير المنظومة فقط.');
+      }
+
       let parsedTypes: DocumentTypeDb[] | undefined;
       if (query.types) {
         const candidateTypes = query.types
@@ -227,6 +235,13 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
         type: DocumentTypeDb;
       };
       const access = resolveDocumentAccessScope(request.authUser!);
+      if (
+        body.type === 'custody' &&
+        !access.isAdmin &&
+        request.authUser!.departmentName !== 'الشؤون الإدارية'
+      ) {
+        throw ApiError.forbidden('هذا القسم مخصص لإدارة الشؤون الإدارية ومدير المنظومة فقط.');
+      }
       let date = (body.date ?? '').trim();
       if (!date) {
         date = new Date().toISOString().slice(0, 10);
@@ -241,7 +256,8 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
         body.type === 'minutes' ||
         body.type === 'proposal' ||
         body.type === 'report' ||
-        body.type === 'other_attachments';
+        body.type === 'other_attachments' ||
+        body.type === 'custody';
       if (!isOtherGroup) {
         if (!reference || !title) {
           throw ApiError.badRequest('missing_fields', 'الرقم الاشاري وموضوع الرسالة مطلوبان.');

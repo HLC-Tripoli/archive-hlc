@@ -24,6 +24,7 @@
     incoming: "المراسلات الواردة",
     outgoing: "المراسلات الصادرة",
     other: "مراسلات أخرى",
+    custody: "العُهدة",
     other_attachments: "مراسلات أخرى",
     archive: "الأرشيف الإلكتروني",
     departments: "الإدارات والأقسام",
@@ -52,6 +53,7 @@
     if (type === "minutes") return _t("type_minutes");
     if (type === "proposal") return _t("type_proposal");
     if (type === "report") return _t("type_report");
+    if (type === "custody") return _t("type_custody");
     return type || _t("none");
   }
 
@@ -137,7 +139,7 @@
   var LEGACY_DOCUMENTS_KEY = "hl_archive_data_v1";
   var LEGACY_DEPARTMENTS_KEY = "hl_archive_departments_v1";
 
-  var CURRENT_APP_VERSION = "1.0.64";
+  var CURRENT_APP_VERSION = "1.0.65";
 
   var notificationPollTimer = null;
   var updateCheckTimer = null;
@@ -163,6 +165,7 @@
       incoming: { page: 1, pageSize: 10, q: "", sort: "date", order: "desc", total: 0 },
       outgoing: { page: 1, pageSize: 10, q: "", sort: "date", order: "desc", total: 0 },
       other: { page: 1, pageSize: 10, q: "", type: "", sort: "date", order: "desc", total: 0 },
+      custody: { page: 1, pageSize: 10, q: "", sort: "date", order: "desc", total: 0 },
       other_attachments: {
         page: 1,
         pageSize: 10,
@@ -251,6 +254,10 @@
 
   function isAdmin() {
     return Boolean(state.user && state.user.role === "admin");
+  }
+
+  function canAccessCustody() {
+    return isAdmin() || Boolean(state.user && state.user.departmentName === "الشؤون الإدارية");
   }
 
   function hasPermission(perm) {
@@ -600,6 +607,10 @@
     var canCreate = hasPermission("create");
     document.querySelectorAll(".admin-only").forEach(function (node) {
       node.classList.toggle("is-hidden", !admin);
+    });
+    var custodyAllowed = canAccessCustody();
+    document.querySelectorAll(".custody-only").forEach(function (node) {
+      node.classList.toggle("is-hidden", !custodyAllowed);
     });
     var sidebarVersion = el("sidebarVersion");
     if (sidebarVersion) {
@@ -1239,7 +1250,7 @@
     var qVal = (view && typeof view.q === "string") ? view.q : "";
     var pageVal = (view && view.page) || 1;
     var pageSizeVal = (view && view.pageSize) || 10;
-    if (viewName === "incoming" || viewName === "outgoing") {
+    if (viewName === "incoming" || viewName === "outgoing" || viewName === "custody") {
       return {
         q: qVal,
         type: viewName,
@@ -1431,6 +1442,8 @@
       select.innerHTML = '<option value="outgoing">' + escapeHTML(_t("type_outgoing")) + '</option>';
     } else if (type === "other_attachments") {
       select.innerHTML = '<option value="other_attachments">' + escapeHTML(_t("type_other_attachments")) + '</option>';
+    } else if (type === "custody") {
+      select.innerHTML = '<option value="custody">' + escapeHTML(_t("type_custody")) + '</option>';
     } else {
       var opts = [
         '<option value="other">' + escapeHTML(_t("type_other")) + '</option>',
@@ -2792,7 +2805,7 @@
   function refreshDocumentsAndStats() {
     loadDashboardStats();
     var page = state.currentPage;
-    if (page === "dashboard" || page === "incoming" || page === "outgoing" || page === "other" || page === "other_attachments" || page === "archive") {
+    if (page === "dashboard" || page === "incoming" || page === "outgoing" || page === "other" || page === "custody" || page === "other_attachments" || page === "archive") {
       loadDocumentsView(page);
     }
   }
@@ -4068,6 +4081,9 @@
     if (!isAdmin() && (pageId === "departments" || pageId === "users" || pageId === "audit")) {
       pageId = "dashboard";
     }
+    if (pageId === "custody" && !canAccessCustody()) {
+      pageId = "dashboard";
+    }
     state.currentPage = pageId;
     document.querySelectorAll(".page").forEach(function (page) {
       page.classList.toggle("active", page.id === pageId);
@@ -4083,7 +4099,7 @@
     if (pageId === "dashboard") {
       loadDashboardStats();
       loadDocumentsView("dashboard");
-    } else if (pageId === "incoming" || pageId === "outgoing" || pageId === "other") {
+    } else if (pageId === "incoming" || pageId === "outgoing" || pageId === "other" || pageId === "custody") {
       loadDocumentsView(pageId);
     } else if (pageId === "archive") {
       loadDepartmentsForSelects();
@@ -5030,6 +5046,7 @@
       ["incomingSearch", "incoming"],
       ["outgoingSearch", "outgoing"],
       ["otherSearch", "other"],
+      ["custodySearch", "custody"],
       ["other_attachmentsSearch", "other_attachments"],
       ["otherAttachmentsSearch", "other_attachments"],
       ["archiveSearch", "archive"],
@@ -5085,7 +5102,8 @@
     [
       ["incomingSortFilter", "incoming"],
       ["outgoingSortFilter", "outgoing"],
-      ["otherSortFilter", "other"]
+      ["otherSortFilter", "other"],
+      ["custodySortFilter", "custody"]
     ].forEach(function (binding) {
       var sortSelect = el(binding[0]);
       if (!sortSelect) return;

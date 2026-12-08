@@ -17,7 +17,8 @@ export type DocumentTypeDb =
   | 'minutes'
   | 'proposal'
   | 'report'
-  | 'other_attachments';
+  | 'other_attachments'
+  | 'custody';
 
 /**
  * حالة المستند قيمة تاريخية داخلية فقط بعد إيقاف الحقل من واجهة المستخدم.
@@ -34,6 +35,7 @@ export const DOCUMENT_TYPES: readonly DocumentTypeDb[] = [
   'proposal',
   'report',
   'other_attachments',
+  'custody',
 ];
 export const DOCUMENT_STATUSES: readonly DocumentStatus[] = ['new', 'in_progress', 'completed', 'archived'];
 export const DEFAULT_DOCUMENT_STATUS: DocumentStatus = 'new';
