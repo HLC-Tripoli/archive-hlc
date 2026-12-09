@@ -6,7 +6,7 @@
     <title>أرشيف هاتف ليبيا الإلكتروني</title>
     <meta name="theme-color" content="#f4f6f9" />
     <script src="./js/theme-pre.js"></script>
-    <link rel="stylesheet" href="./css/style.css?v=1.0.65" />
+    <link rel="stylesheet" href="./css/style.css?v=1.0.66" />
     <link rel="icon" href="./img/logo.svg" />
     <meta name="referrer" content="same-origin" />
   </head>
@@ -25,24 +25,21 @@
         <div class="brand">
           <div class="logo"><img src="./img/logo.svg" alt="" /></div>
           <div>
-            <h2 data-i18n="brand_name">هاتف ليبيا</h2>
+            <h2 data-i18n="brand_name" data-system-name>هاتف ليبيا</h2>
             <p data-i18n="brand_sub">الأرشيف الإلكتروني</p>
           </div>
         </div>
         <button class="menu active" data-page="dashboard" type="button">
           🏠 <span data-i18n="nav_dashboard">الصفحة الرئيسية</span>
         </button>
-        <button class="menu" data-page="incoming" type="button">
+        <button class="menu dept-perm-incoming" data-page="incoming" type="button">
           📥 <span data-i18n="nav_incoming">المراسلات الواردة</span>
         </button>
-        <button class="menu" data-page="outgoing" type="button">
+        <button class="menu dept-perm-outgoing" data-page="outgoing" type="button">
           📤 <span data-i18n="nav_outgoing">المراسلات الصادرة</span>
         </button>
-        <button class="menu" data-page="other" type="button">
+        <button class="menu dept-perm-any-other" data-page="other" type="button">
           📁 <span data-i18n="nav_other">مراسلات أخرى</span>
-        </button>
-        <button class="menu custody-only is-hidden" data-page="custody" type="button">
-          📦 <span data-i18n="nav_custody">العُهدة</span>
         </button>
         <button class="menu" data-page="archive" type="button">
           🗄️ <span data-i18n="nav_archive">الأرشيف الإلكتروني</span>
@@ -178,25 +175,25 @@
             </div>
           </div>
           <div class="stats">
-            <div class="stat-card clickable" id="incomingStatCard" data-page="incoming" role="button" tabindex="0">
+            <div class="stat-card clickable dept-perm-incoming" id="incomingStatCard" data-page="incoming" role="button" tabindex="0">
               <div class="stat-top"><span data-i18n="stat_incoming">الوارد</span><span>📥</span></div>
               <h2 id="incomingCount">0</h2>
               <small data-i18n="stat_incoming_sub">معاملات واردة مسجلة</small>
             </div>
-            <div class="stat-card clickable" id="outgoingStatCard" data-page="outgoing" role="button" tabindex="0">
+            <div class="stat-card clickable dept-perm-outgoing" id="outgoingStatCard" data-page="outgoing" role="button" tabindex="0">
               <div class="stat-top"><span data-i18n="stat_outgoing">الصادر</span><span>📤</span></div>
               <h2 id="outgoingCount">0</h2>
               <small data-i18n="stat_outgoing_sub">معاملات صادرة مسجلة</small>
             </div>
-            <div class="stat-card clickable" id="otherStatCard" data-page="other" role="button" tabindex="0">
+            <div class="stat-card clickable dept-perm-any-other" id="otherStatCard" data-page="other" role="button" tabindex="0">
               <div class="stat-top"><span data-i18n="nav_other">مراسلات أخرى</span><span>📁</span></div>
               <h2 id="otherCount">0</h2>
               <small data-i18n="stat_other_sub">محاضر وتقارير ومراسلات مسجلة</small>
             </div>
-            <div class="stat-card clickable" id="archiveStatCard" data-page="archive" role="button" tabindex="0">
-              <div class="stat-top"><span data-i18n="stat_total">الأرشيف</span><span>🗄️</span></div>
+            <div class="stat-card clickable" id="archiveStatCard" role="button" tabindex="0">
+              <div class="stat-top"><span data-i18n="stat_total">إجمالي المعاملات</span><span>🗄️</span></div>
               <h2 id="totalCount">0</h2>
-              <small data-i18n="stat_total_sub">معاملات نشطة في المنظومة</small>
+              <small data-i18n="stat_total_sub">عرض التفصيل السنوي والشهري</small>
             </div>
             <div class="stat-card">
               <div class="stat-top">
@@ -260,45 +257,6 @@
           </div>
         </section>
 
-        <!-- العُهدة (خاص بمكتب الشؤون الإدارية والمدير) -->
-        <section id="custody" class="page">
-          <div class="panel">
-            <div class="panel-heading">
-              <div>
-                <h2 data-i18n="custody_title">العُهدة — الشؤون الإدارية</h2>
-                <p data-i18n="custody_desc">تسجيل ومتابعة العُهد والمستندات الخاصة بمكتب الشؤون الإدارية.</p>
-              </div>
-              <button
-                class="button"
-                type="button"
-                data-open-document="custody"
-                data-requires-department
-                data-i18n="add_custody"
-              >
-                + إضافة عُهدة
-              </button>
-            </div>
-            <div class="toolbar">
-              <input
-                type="search"
-                id="custodySearch"
-                data-i18n-placeholder="search_custody_placeholder"
-                placeholder="ابحث بالرقم الإشاري، الموضوع، أو رقم التسلسل"
-              />
-              <select id="custodySortFilter" class="filter-select" data-i18n-title="sort_title" title="الترتيب">
-                <option value="date:desc" data-i18n="sort_newest">الأحدث أولاً</option>
-                <option value="date:asc" data-i18n="sort_oldest">الأقدم أولاً</option>
-                <option value="reference:asc" data-i18n="sort_ref_asc">الرقم الإشاري (تصاعدي)</option>
-                <option value="reference:desc" data-i18n="sort_ref_desc">الرقم الإشاري (تنازلي)</option>
-                <option value="sequenceNumber:asc" data-i18n="sort_seq_asc">رقم التسلسل (تصاعدي)</option>
-                <option value="sequenceNumber:desc" data-i18n="sort_seq_desc">رقم التسلسل (تنازلي)</option>
-              </select>
-            </div>
-            <div id="custodyTable"></div>
-            <div class="pager" id="custodyPager"></div>
-          </div>
-        </section>
-
         <!-- المراسلات الصادرة -->
         <section id="outgoing" class="page">
           <div class="panel">
@@ -337,6 +295,33 @@
 
         <!-- مراسلات أخرى -->
         <section id="other" class="page">
+          <div class="stats stats-other">
+            <div class="stat-card clickable dept-perm-other" data-quick-add="other" data-requires-department role="button" tabindex="0">
+              <div class="stat-top"><span data-i18n="type_other">مراسلات أخرى</span><span>📁</span></div>
+              <h2 id="otherOnlyCount">0</h2>
+              <small data-i18n="quick_add_other">+ إضافة مراسلة أخرى</small>
+            </div>
+            <div class="stat-card clickable dept-perm-minutes" data-quick-add="minutes" data-requires-department role="button" tabindex="0">
+              <div class="stat-top"><span data-i18n="type_minutes">محاضر اجتماعات</span><span>📝</span></div>
+              <h2 id="minutesCount">0</h2>
+              <small data-i18n="quick_add_minutes">+ إضافة محضر اجتماع</small>
+            </div>
+            <div class="stat-card clickable dept-perm-proposal" data-quick-add="proposal" data-requires-department role="button" tabindex="0">
+              <div class="stat-top"><span data-i18n="type_proposal">مقترحات</span><span>💡</span></div>
+              <h2 id="proposalCount">0</h2>
+              <small data-i18n="quick_add_proposal">+ إضافة مقترح</small>
+            </div>
+            <div class="stat-card clickable dept-perm-report" data-quick-add="report" data-requires-department role="button" tabindex="0">
+              <div class="stat-top"><span data-i18n="type_report">تقارير</span><span>📊</span></div>
+              <h2 id="reportCount">0</h2>
+              <small data-i18n="quick_add_report">+ إضافة تقرير</small>
+            </div>
+            <div class="stat-card clickable dept-perm-custody" data-quick-add="custody" data-requires-department role="button" tabindex="0">
+              <div class="stat-top"><span data-i18n="type_custody">العُهدة</span><span>📦</span></div>
+              <h2 id="custodyCount">0</h2>
+              <small data-i18n="quick_add_custody">+ إضافة عُهدة</small>
+            </div>
+          </div>
           <div class="panel">
             <div class="panel-heading">
               <div>
@@ -357,11 +342,11 @@
               />
               <select id="otherTypeFilter">
                 <option value="" data-i18n="all_other_types">جميع الأنواع في مراسلات أخرى</option>
-                <option value="other" data-i18n="type_other">مراسلات أخرى</option>
-                <option value="other_attachments" data-i18n="type_other_attachments">مرفقات أخرى</option>
-                <option value="minutes" data-i18n="type_minutes">محاضر اجتماعات</option>
-                <option value="proposal" data-i18n="type_proposal">مقترحات</option>
-                <option value="report" data-i18n="type_report">تقارير</option>
+                <option value="other" class="dept-perm-other" data-i18n="type_other">مراسلات أخرى</option>
+                <option value="minutes" class="dept-perm-minutes" data-i18n="type_minutes">محاضر اجتماعات</option>
+                <option value="proposal" class="dept-perm-proposal" data-i18n="type_proposal">مقترحات</option>
+                <option value="report" class="dept-perm-report" data-i18n="type_report">تقارير</option>
+                <option value="custody" class="dept-perm-custody" data-i18n="type_custody">العُهدة</option>
               </select>
               <select id="otherSortFilter" class="view-sort-select" aria-label="ترتيب النتائج">
                 <option value="date:desc" data-i18n="sort_date_desc" selected>التاريخ (الأحدث أولاً)</option>
@@ -403,12 +388,13 @@
               />
               <select id="typeFilter">
                 <option value="" data-i18n="all_types">جميع الأنواع</option>
-                <option value="incoming" data-i18n="type_incoming">وارد</option>
-                <option value="outgoing" data-i18n="type_outgoing">صادر</option>
-                <option value="other" data-i18n="type_other">مراسلات أخرى</option>
-                <option value="minutes" data-i18n="type_minutes">محاضر اجتماعات</option>
-                <option value="proposal" data-i18n="type_proposal">مقترحات</option>
-                <option value="report" data-i18n="type_report">تقارير</option>
+                <option value="incoming" class="dept-perm-incoming" data-i18n="type_incoming">وارد</option>
+                <option value="outgoing" class="dept-perm-outgoing" data-i18n="type_outgoing">صادر</option>
+                <option value="other" class="dept-perm-other" data-i18n="type_other">مراسلات أخرى</option>
+                <option value="minutes" class="dept-perm-minutes" data-i18n="type_minutes">محاضر اجتماعات</option>
+                <option value="proposal" class="dept-perm-proposal" data-i18n="type_proposal">مقترحات</option>
+                <option value="report" class="dept-perm-report" data-i18n="type_report">تقارير</option>
+                <option value="custody" class="dept-perm-custody" data-i18n="type_custody">العُهدة</option>
               </select>
               <select id="departmentFilter" class="admin-only is-hidden">
                 <option value="" data-i18n="all_departments">جميع الإدارات والأقسام</option>
@@ -608,6 +594,40 @@
             </form>
           </div>
 
+          <!-- الإعدادات العامة وتفعيل الدعم الفني (للمدير فقط) -->
+          <div class="panel admin-only is-hidden" id="generalSettingsPanel">
+            <div class="panel-heading">
+              <div>
+                <h2 data-i18n="settings_general_title">الإعدادات العامة</h2>
+                <p data-i18n="settings_general_desc">إعدادات اسم المنظومة واللغة الافتراضية ومدة الجلسة ونظام التذاكر.</p>
+              </div>
+            </div>
+            <form id="settingsForm" class="stacked-form">
+              <label for="settingSystemName" data-i18n="setting_system_name_label">اسم المنظومة</label>
+              <input id="settingSystemName" type="text" maxlength="120" required />
+              <label for="settingDefaultLanguage" data-i18n="setting_default_lang_label">اللغة الافتراضية</label>
+              <select id="settingDefaultLanguage">
+                <option value="ar">العربية</option>
+                <option value="en">English</option>
+              </select>
+              <label for="settingSessionHours" data-i18n="setting_session_hours_label">مدة الجلسة (بالساعات)</label>
+              <input id="settingSessionHours" type="number" min="1" max="720" required />
+              <label class="setting-toggle-row" for="settingSupportTicketsEnabled">
+                <div class="setting-toggle-text">
+                  <strong data-i18n="setting_tickets_toggle_label">تفعيل نظام تذاكر الدعم الفني للمستخدمين</strong>
+                  <small data-i18n="setting_tickets_toggle_desc">عند التعطيل، يختفي قسم تذاكر الدعم للمستخدمين العاديين ويبقى متاحاً للمدير فقط.</small>
+                </div>
+                <span class="toggle-switch">
+                  <input type="checkbox" id="settingSupportTicketsEnabled" checked />
+                  <span class="toggle-slider"></span>
+                </span>
+              </label>
+              <div class="form-actions">
+                <button class="button" type="submit" data-i18n="save_settings_btn">حفظ الإعدادات</button>
+              </div>
+            </form>
+          </div>
+
           <!-- إعدادات الحد الأقصى لحجم المرفقات (للمدير فقط) -->
           <div class="panel admin-only is-hidden" id="uploadSettingsPanel">
             <div class="panel-heading">
@@ -741,7 +761,7 @@
           </div>
 
           <!-- قسم الدعم الفني والمساعدة والتذاكر -->
-          <div class="panel custom-support-section" style="margin-top: 32px;">
+          <div id="supportTicketsPanel" class="panel custom-support-section" style="margin-top: 32px;">
             <div class="panel-heading">
               <div>
                 <h2 data-i18n="support_section_title">الدعم الفني والمساعدة</h2>
@@ -816,6 +836,11 @@
             </select>
           </div>
 
+          <div id="deliveredToField" hidden>
+            <label for="deliveredTo" data-i18n="doc_delivered_to_label">سلمت إلى</label>
+            <input id="deliveredTo" maxlength="200" data-i18n-placeholder="doc_delivered_to_placeholder" placeholder="مثال: اسم المستلم أو الجهة المستلمة" />
+          </div>
+
           <div id="attachmentsSection" hidden>
             <hr />
             <h3 data-i18n="doc_attachments_label">المرفقات *</h3>
@@ -868,6 +893,21 @@
       </div>
     </div>
 
+    <!-- نافذة تفاصيل الإحصائيات السنوية والشهرية -->
+    <div class="modal" id="statsBreakdownModal" role="dialog" aria-modal="true" aria-labelledby="statsBreakdownTitle">
+      <div class="modal-box">
+        <div class="modal-header">
+          <h2 id="statsBreakdownTitle" data-i18n="stats_breakdown_title">إحصائيات المعاملات (السنوية والشهرية)</h2>
+          <button type="button" class="close-button" id="closeStatsBreakdownModal" aria-label="إغلاق" data-i18n-aria="close">✕</button>
+        </div>
+        <div id="statsBreakdownBody"></div>
+        <div class="form-actions">
+          <button type="button" class="button" id="goToArchiveFromStatsBtn" data-i18n="go_to_archive">فتح الأرشيف الإلكتروني</button>
+          <button type="button" class="button secondary-button" id="closeStatsBreakdownModalBtn" data-i18n="close">إغلاق</button>
+        </div>
+      </div>
+    </div>
+
     <!-- نموذج مستخدم (للمدير) -->
     <div class="modal" id="userModal" role="dialog" aria-modal="true">
       <div class="modal-box">
@@ -905,42 +945,66 @@
               <div class="permission-group">
                 <span class="permission-group-title" data-i18n="perm_group_documents">المعاملات</span>
                 <div class="permissions-checklist">
-                  <label class="permission-checkbox-item">
-                    <input type="checkbox" id="permView" value="view" checked />
+                  <label class="permission-toggle-item">
                     <span data-i18n="perm_view">عرض</span>
+                    <span class="toggle-switch">
+                      <input type="checkbox" id="permView" value="view" checked />
+                      <span class="toggle-slider"></span>
+                    </span>
                   </label>
-                  <label class="permission-checkbox-item">
-                    <input type="checkbox" id="permCreate" value="create" checked />
+                  <label class="permission-toggle-item">
                     <span data-i18n="perm_create">إضافة</span>
+                    <span class="toggle-switch">
+                      <input type="checkbox" id="permCreate" value="create" checked />
+                      <span class="toggle-slider"></span>
+                    </span>
                   </label>
-                  <label class="permission-checkbox-item">
-                    <input type="checkbox" id="permEdit" value="edit" checked />
+                  <label class="permission-toggle-item">
                     <span data-i18n="perm_edit">تعديل</span>
+                    <span class="toggle-switch">
+                      <input type="checkbox" id="permEdit" value="edit" checked />
+                      <span class="toggle-slider"></span>
+                    </span>
                   </label>
-                  <label class="permission-checkbox-item">
-                    <input type="checkbox" id="permDelete" value="delete" />
+                  <label class="permission-toggle-item">
                     <span data-i18n="perm_delete">حذف</span>
+                    <span class="toggle-switch">
+                      <input type="checkbox" id="permDelete" value="delete" />
+                      <span class="toggle-slider"></span>
+                    </span>
                   </label>
-                  <label class="permission-checkbox-item">
-                    <input type="checkbox" id="permShare" value="share" checked />
+                  <label class="permission-toggle-item">
                     <span data-i18n="perm_share">مشاركة</span>
+                    <span class="toggle-switch">
+                      <input type="checkbox" id="permShare" value="share" checked />
+                      <span class="toggle-slider"></span>
+                    </span>
                   </label>
                 </div>
               </div>
               <div class="permission-group">
                 <span class="permission-group-title" data-i18n="perm_group_attachments">المرفقات</span>
                 <div class="permissions-checklist">
-                  <label class="permission-checkbox-item">
-                    <input type="checkbox" id="permAttachView" value="attach_view" checked />
+                  <label class="permission-toggle-item">
                     <span data-i18n="perm_attach_view">عرض المرفقات</span>
+                    <span class="toggle-switch">
+                      <input type="checkbox" id="permAttachView" value="attach_view" checked />
+                      <span class="toggle-slider"></span>
+                    </span>
                   </label>
-                  <label class="permission-checkbox-item">
-                    <input type="checkbox" id="permAttachUpload" value="attach_upload" checked />
+                  <label class="permission-toggle-item">
                     <span data-i18n="perm_attach_upload">إرفاق ملفات</span>
+                    <span class="toggle-switch">
+                      <input type="checkbox" id="permAttachUpload" value="attach_upload" checked />
+                      <span class="toggle-slider"></span>
+                    </span>
                   </label>
-                  <label class="permission-checkbox-item">
-                    <input type="checkbox" id="permAttachDelete" value="attach_delete" />
+                  <label class="permission-toggle-item">
                     <span data-i18n="perm_attach_delete">حذف المرفقات</span>
+                    <span class="toggle-switch">
+                      <input type="checkbox" id="permAttachDelete" value="attach_delete" />
+                      <span class="toggle-slider"></span>
+                    </span>
                   </label>
                 </div>
               </div>
@@ -1239,7 +1303,7 @@
       </div>
       <div class="login-box">
         <div class="login-logo"><img src="./img/logo.svg" alt="" /></div>
-        <h1 data-i18n="brand_name">هاتف ليبيا</h1>
+        <h1 data-i18n="brand_name" data-system-name>هاتف ليبيا</h1>
         <p data-i18n="login_subtitle">منظومة الأرشيف الإلكتروني</p>
         <form id="loginForm">
           <label for="loginUsername" data-i18n="login_username_label">الرقم الوظيفي أو اسم المستخدم</label>
@@ -1349,8 +1413,8 @@
     </div>
 
     <script src="./js/theme.js"></script>
-    <script src="./js/api.js?v=1.0.65"></script>
-    <script src="./js/i18n.js?v=1.0.65"></script>
-    <script src="./js/script.js?v=1.0.65"></script>
+    <script src="./js/api.js?v=1.0.66"></script>
+    <script src="./js/i18n.js?v=1.0.66"></script>
+    <script src="./js/script.js?v=1.0.66"></script>
   </body>
 </html>

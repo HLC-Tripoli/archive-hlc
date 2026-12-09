@@ -1,11 +1,13 @@
 import type { Pool } from 'pg';
 import type { Queryable } from '../db/pool.js';
+import { DEFAULT_DEPARTMENT_PERMISSIONS } from '../lib/permissions.js';
 import { containsPattern } from '../lib/sql.js';
 
 export interface DepartmentRecord {
   id: string;
   name: string;
   isActive: boolean;
+  permissions: string[];
   createdAt: Date;
   updatedAt: Date;
   documentCount: number;
@@ -15,6 +17,7 @@ interface DepartmentRow {
   id: string;
   name: string;
   is_active: boolean;
+  permissions?: string[] | null;
   created_at: Date;
   updated_at: Date;
   document_count: number;
@@ -25,6 +28,9 @@ function toRecord(row: DepartmentRow): DepartmentRecord {
     id: row.id,
     name: row.name,
     isActive: row.is_active,
+    permissions: Array.isArray(row.permissions)
+      ? row.permissions
+      : [...DEFAULT_DEPARTMENT_PERMISSIONS],
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     documentCount: row.document_count,
@@ -32,7 +38,7 @@ function toRecord(row: DepartmentRow): DepartmentRecord {
 }
 
 const DEPARTMENT_SELECT = `
-  SELECT dep.id, dep.name, dep.is_active, dep.created_at, dep.updated_at,
+  SELECT dep.id, dep.name, dep.is_active, dep.permissions, dep.created_at, dep.updated_at,
          (SELECT count(*)::int FROM documents doc
            WHERE doc.department_id = dep.id AND doc.deleted_at IS NULL) AS document_count
     FROM departments dep`;
@@ -70,10 +76,15 @@ export async function findDepartmentByName(pool: Pool, name: string): Promise<{ 
   return rows[0] ?? null;
 }
 
-export async function createDepartment(db: Queryable, name: string): Promise<DepartmentRecord> {
+export async function createDepartment(
+  db: Queryable,
+  name: string,
+  permissions?: string[],
+): Promise<DepartmentRecord> {
+  const perms = permissions && permissions.length > 0 ? permissions : [...DEFAULT_DEPARTMENT_PERMISSIONS];
   const { rows } = await db.query<{ id: string }>(
-    'INSERT INTO departments (name) VALUES ($1) RETURNING id',
-    [name],
+    'INSERT INTO departments (name, permissions) VALUES ($1, $2) RETURNING id',
+    [name, perms],
   );
   const id = rows[0]?.id;
   if (!id) throw new Error('failed to create department');
@@ -85,7 +96,7 @@ export async function createDepartment(db: Queryable, name: string): Promise<Dep
 export async function updateDepartment(
   db: Queryable,
   id: string,
-  update: { name?: string; isActive?: boolean },
+  update: { name?: string; isActive?: boolean; permissions?: string[] },
 ): Promise<DepartmentRecord | null> {
   const sets: string[] = [];
   const params: unknown[] = [];
@@ -96,6 +107,10 @@ export async function updateDepartment(
   if (update.isActive !== undefined) {
     params.push(update.isActive);
     sets.push(`is_active = $${params.length}`);
+  }
+  if (update.permissions !== undefined) {
+    params.push(update.permissions);
+    sets.push(`permissions = $${params.length}`);
   }
   if (sets.length === 0) return null;
   sets.push('updated_at = now()');

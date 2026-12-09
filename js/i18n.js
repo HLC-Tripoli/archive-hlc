@@ -587,7 +587,41 @@
       confirm_restore_doc: "هل أنت متأكد من استعادة هذه المراسلة؟",
       confirm_delete_dept: "هل أنت متأكد من حذف هذه الإدارة؟",
       confirm_delete_file: "هل أنت متأكد من حذف هذا المرفق؟",
-      confirm_toggle_user: "هل أنت متأكد من تغيير حالة هذا الحساب؟"
+      confirm_toggle_user: "هل أنت متأكد من تغيير حالة هذا الحساب؟",
+
+      // New UX, Custody, Stats Breakdown, Department Permissions, Delivered To & General Settings
+      quick_add_other: "+ إضافة مراسلة أخرى",
+      quick_add_minutes: "+ إضافة محضر اجتماع",
+      quick_add_proposal: "+ إضافة مقترح",
+      quick_add_report: "+ إضافة تقرير",
+      quick_add_custody: "+ إضافة عُهدة",
+      stats_breakdown_title: "إحصائيات المعاملات (السنوية والشهرية)",
+      stats_breakdown_total_label: "إجمالي المعاملات النشطة",
+      stats_breakdown_empty: "لا توجد معاملات مسجلة لعرض تفاصيلها.",
+      stats_year_label: "سنة {year}",
+      stats_transactions_count: "{count} معاملة",
+      go_to_archive: "فتح الأرشيف الإلكتروني",
+      doc_delivered_to_label: "سلمت إلى",
+      doc_delivered_to_placeholder: "مثال: اسم المستلم أو الجهة المستلمة",
+      field_delivered_to: "سلمت إلى",
+      dept_permissions_label: "صلاحيات الأقسام والأنواع المتاحة للإدارة",
+      dept_perm_saved: "تم تحديث صلاحيات الإدارة بنجاح.",
+      dept_perm_incoming: "الوارد",
+      dept_perm_outgoing: "الصادر",
+      dept_perm_other: "رسائل أخرى",
+      dept_perm_proposal: "مقترحات",
+      dept_perm_minutes: "محاضر اجتماع",
+      dept_perm_report: "تقارير",
+      dept_perm_custody: "عهدة",
+      dept_perm_delivered_to: "سلمت إلى",
+      settings_general_title: "الإعدادات العامة",
+      settings_general_desc: "إعدادات اسم المنظومة واللغة الافتراضية ومدة الجلسة ونظام التذاكر.",
+      setting_system_name_label: "اسم المنظومة",
+      setting_default_lang_label: "اللغة الافتراضية",
+      setting_session_hours_label: "مدة الجلسة (بالساعات)",
+      setting_tickets_toggle_label: "تفعيل نظام تذاكر الدعم الفني للمستخدمين",
+      setting_tickets_toggle_desc: "عند التعطيل، يختفي قسم تذاكر الدعم للمستخدمين العاديين ويبقى متاحاً للمدير فقط.",
+      general_settings_saved: "تم حفظ الإعدادات العامة بنجاح."
     },
 
     en: {
@@ -1171,7 +1205,41 @@
       confirm_restore_doc: "Are you sure you want to restore this document?",
       confirm_delete_dept: "Are you sure you want to delete this department?",
       confirm_delete_file: "Are you sure you want to delete this attachment?",
-      confirm_toggle_user: "Are you sure you want to change this account's status?"
+      confirm_toggle_user: "Are you sure you want to change this account's status?",
+
+      // New UX, Custody, Stats Breakdown, Department Permissions, Delivered To & General Settings
+      quick_add_other: "+ Add Other Correspondence",
+      quick_add_minutes: "+ Add Meeting Minutes",
+      quick_add_proposal: "+ Add Proposal",
+      quick_add_report: "+ Add Report",
+      quick_add_custody: "+ Add Custody",
+      stats_breakdown_title: "Transaction Statistics (Yearly & Monthly)",
+      stats_breakdown_total_label: "Total Active Transactions",
+      stats_breakdown_empty: "No recorded transactions available.",
+      stats_year_label: "Year {year}",
+      stats_transactions_count: "{count} items",
+      go_to_archive: "Open Electronic Archive",
+      doc_delivered_to_label: "Delivered To",
+      doc_delivered_to_placeholder: "e.g. Recipient name or office",
+      field_delivered_to: "Delivered To",
+      dept_permissions_label: "Department Section & Feature Permissions",
+      dept_perm_saved: "Department permissions updated successfully.",
+      dept_perm_incoming: "Incoming",
+      dept_perm_outgoing: "Outgoing",
+      dept_perm_other: "Other Messages",
+      dept_perm_proposal: "Proposals",
+      dept_perm_minutes: "Meeting Minutes",
+      dept_perm_report: "Reports",
+      dept_perm_custody: "Custody",
+      dept_perm_delivered_to: "Delivered To",
+      settings_general_title: "General Settings",
+      settings_general_desc: "System name, default language, session duration, and support tickets settings.",
+      setting_system_name_label: "System Name",
+      setting_default_lang_label: "Default Language",
+      setting_session_hours_label: "Session Duration (Hours)",
+      setting_tickets_toggle_label: "Enable Support Tickets for Normal Users",
+      setting_tickets_toggle_desc: "When disabled, the support ticket section is hidden for normal users while staying visible for Admins.",
+      general_settings_saved: "General settings saved successfully."
     }
   };
 
@@ -1196,12 +1264,14 @@
     return str;
   }
 
-  function applyLanguage(lang) {
+  function applyLanguage(lang, persistChoice) {
     if (lang !== "ar" && lang !== "en") lang = "ar";
     currentLang = lang;
-    try {
-      localStorage.setItem(STORAGE_KEY, lang);
-    } catch (_) {}
+    if (persistChoice) {
+      try {
+        localStorage.setItem(STORAGE_KEY, lang);
+      } catch (_) {}
+    }
 
     var html = document.documentElement;
     html.lang = lang;
@@ -1263,7 +1333,18 @@
   }
 
   function setLanguage(lang) {
-    applyLanguage(lang);
+    applyLanguage(lang, true);
+  }
+
+  function applyDefaultLanguage(lang) {
+    var hasSaved = false;
+    try {
+      var saved = localStorage.getItem(STORAGE_KEY);
+      hasSaved = saved === "ar" || saved === "en";
+    } catch (_) {}
+    if (!hasSaved && (lang === "ar" || lang === "en")) {
+      applyLanguage(lang, false);
+    }
   }
 
   function toggleLanguage() {
@@ -1274,6 +1355,7 @@
   window.I18N = {
     t: t,
     setLanguage: setLanguage,
+    applyDefaultLanguage: applyDefaultLanguage,
     toggleLanguage: toggleLanguage,
     getLanguage: function () {
       return currentLang;
@@ -1286,9 +1368,9 @@
   // Run on DOM ready to apply initial texts
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", function () {
-      applyLanguage(currentLang);
+      applyLanguage(currentLang, false);
     });
   } else {
-    applyLanguage(currentLang);
+    applyLanguage(currentLang, false);
   }
 })();

@@ -24,7 +24,6 @@
     incoming: "المراسلات الواردة",
     outgoing: "المراسلات الصادرة",
     other: "مراسلات أخرى",
-    custody: "العُهدة",
     other_attachments: "مراسلات أخرى",
     archive: "الأرشيف الإلكتروني",
     departments: "الإدارات والأقسام",
@@ -139,7 +138,7 @@
   var LEGACY_DOCUMENTS_KEY = "hl_archive_data_v1";
   var LEGACY_DEPARTMENTS_KEY = "hl_archive_departments_v1";
 
-  var CURRENT_APP_VERSION = "1.0.65";
+  var CURRENT_APP_VERSION = "1.0.66";
 
   var notificationPollTimer = null;
   var updateCheckTimer = null;
@@ -221,6 +220,13 @@
     user: null,
     currentPage: "dashboard",
     uploadMaxMb: 25,
+    systemSettings: {
+      systemName: "هاتف ليبيا",
+      defaultLanguage: "ar",
+      sessionTtlHours: 24,
+      supportTicketsEnabled: true,
+      uploadMaxMb: 25
+    },
     selectedDocIds: new Set(),
     activeTicketId: null,
     tickets: [],
@@ -256,8 +262,36 @@
     return Boolean(state.user && state.user.role === "admin");
   }
 
+  function hasDepartmentPermission(perm) {
+    if (!state.user) return false;
+    if (state.user.role === "admin") return true;
+    if (!Array.isArray(state.user.departmentPermissions)) return false;
+    return state.user.departmentPermissions.indexOf(perm) !== -1;
+  }
+
   function canAccessCustody() {
-    return isAdmin() || Boolean(state.user && state.user.departmentName === "الشؤون الإدارية");
+    return hasDepartmentPermission("custody");
+  }
+
+  function hasAnyOtherPermission() {
+    return (
+      hasDepartmentPermission("other") ||
+      hasDepartmentPermission("minutes") ||
+      hasDepartmentPermission("proposal") ||
+      hasDepartmentPermission("report") ||
+      hasDepartmentPermission("custody")
+    );
+  }
+
+  function applySystemBranding() {
+    var sysName = (state.systemSettings && state.systemSettings.systemName) || _t("brand_name");
+    document.querySelectorAll("[data-system-name]").forEach(function (node) {
+      node.textContent = sysName;
+    });
+    if (sysName) {
+      var suffix = window.I18N && window.I18N.getLanguage() === "en" ? "Electronic Archive" : "الأرشيف الإلكتروني";
+      document.title = sysName + " — " + suffix;
+    }
   }
 
   function hasPermission(perm) {
@@ -612,6 +646,22 @@
     document.querySelectorAll(".custody-only").forEach(function (node) {
       node.classList.toggle("is-hidden", !custodyAllowed);
     });
+    var deptPerms = ["incoming", "outgoing", "other", "minutes", "proposal", "report", "custody"];
+    deptPerms.forEach(function (perm) {
+      var allowed = hasDepartmentPermission(perm);
+      document.querySelectorAll(".dept-perm-" + perm).forEach(function (node) {
+        node.classList.toggle("is-hidden", !allowed);
+      });
+    });
+    var anyOtherAllowed = hasAnyOtherPermission();
+    document.querySelectorAll(".dept-perm-any-other").forEach(function (node) {
+      node.classList.toggle("is-hidden", !anyOtherAllowed);
+    });
+    var supportPanel = el("supportTicketsPanel");
+    if (supportPanel) {
+      var ticketsVisible = admin || Boolean(state.systemSettings && state.systemSettings.supportTicketsEnabled);
+      supportPanel.classList.toggle("is-hidden", !ticketsVisible);
+    }
     var sidebarVersion = el("sidebarVersion");
     if (sidebarVersion) {
       sidebarVersion.textContent = admin ? "v" + CURRENT_APP_VERSION : "v1.0";
@@ -627,6 +677,11 @@
       if (node) {
         node.style.display = canCreate ? "" : "none";
       }
+    });
+    document.querySelectorAll("[data-quick-add]").forEach(function (card) {
+      var qType = card.dataset.quickAdd;
+      var permitted = hasDepartmentPermission(qType);
+      card.classList.toggle("is-hidden", !permitted || !canCreate);
     });
 
     el("userName").textContent = state.user.displayName;
@@ -894,6 +949,17 @@
     }
   }
 
+  var DEPT_PERM_DEFS = [
+    { key: "incoming", labelKey: "dept_perm_incoming", fallback: "الوارد" },
+    { key: "outgoing", labelKey: "dept_perm_outgoing", fallback: "الصادر" },
+    { key: "other", labelKey: "dept_perm_other", fallback: "رسائل أخرى" },
+    { key: "proposal", labelKey: "dept_perm_proposal", fallback: "مقترحات" },
+    { key: "minutes", labelKey: "dept_perm_minutes", fallback: "محاضر اجتماع" },
+    { key: "report", labelKey: "dept_perm_report", fallback: "تقارير" },
+    { key: "custody", labelKey: "dept_perm_custody", fallback: "عهدة" },
+    { key: "delivered_to", labelKey: "dept_perm_delivered_to", fallback: "سلمت إلى" }
+  ];
+
   function renderDepartmentList(items) {
     var container = el("departmentList");
     if (!items.length) {
@@ -903,6 +969,7 @@
     container.innerHTML = items
       .map(function (department) {
         var actions = "";
+        var permSection = "";
         if (isAdmin()) {
           var toggleText = department.isActive
             ? (window.I18N && window.I18N.getLanguage() === "en" ? "Disable" : "تعطيل")
@@ -919,10 +986,33 @@
             '<button type="button" class="small-button delete-button" data-dept-action="delete" data-id="' +
             escapeHTML(department.id) +
             '">' + escapeHTML(_t("delete")) + '</button>';
+
+          var deptPerms = Array.isArray(department.permissions) ? department.permissions : [];
+          var permToggles = DEPT_PERM_DEFS.map(function (def) {
+            var checked = deptPerms.indexOf(def.key) !== -1 ? " checked" : "";
+            var labelText = _t(def.labelKey) || def.fallback;
+            return (
+              '<label class="permission-toggle-item">' +
+              "<span>" + escapeHTML(labelText) + "</span>" +
+              '<span class="toggle-switch">' +
+              '<input type="checkbox" data-dept-perm="' + escapeHTML(def.key) + '" data-dept-id="' + escapeHTML(department.id) + '"' + checked + " />" +
+              '<span class="toggle-slider"></span>' +
+              "</span></label>"
+            );
+          }).join("");
+
+          permSection =
+            '<div class="department-permissions-box">' +
+            '<span class="department-permissions-title">' +
+            escapeHTML(_t("dept_permissions_label") || "صلاحيات الأقسام والأنواع المتاحة للإدارة") +
+            "</span>" +
+            '<div class="department-permissions-grid">' + permToggles + "</div>" +
+            "</div>";
         }
         var countLabel = window.I18N && window.I18N.getLanguage() === "en" ? "Documents: " : "عدد المعاملات: ";
         return (
-          '<div class="department-item">' +
+          '<div class="department-card">' +
+          '<div class="department-card-top">' +
           '<div class="department-meta">' +
           "<strong>" +
           escapeHTML(department.name) +
@@ -937,10 +1027,45 @@
           '<div class="action-buttons">' +
           actions +
           "</div>" +
+          "</div>" +
+          permSection +
           "</div>"
         );
       })
       .join("");
+  }
+
+  async function handleDepartmentPermissionToggle(checkbox) {
+    var deptId = checkbox.dataset.deptId;
+    var permKey = checkbox.dataset.deptPerm;
+    var department = state.departments.find(function (item) {
+      return item.id === deptId;
+    });
+    if (!department || !permKey) return;
+
+    var prevPerms = Array.isArray(department.permissions) ? department.permissions.slice() : [];
+    var nextSet = new Set(prevPerms);
+    if (checkbox.checked) {
+      nextSet.add(permKey);
+    } else {
+      nextSet.delete(permKey);
+    }
+    var nextPerms = Array.from(nextSet);
+    checkbox.disabled = true;
+    try {
+      var res = await api.patch("/departments/" + deptId, { permissions: nextPerms });
+      if (res && res.department) {
+        department.permissions = res.department.permissions;
+      } else {
+        department.permissions = nextPerms;
+      }
+      toast(_t("dept_perm_saved") || "تم تحديث صلاحيات الإدارة بنجاح.");
+    } catch (error) {
+      checkbox.checked = prevPerms.indexOf(permKey) !== -1;
+      toast(errorMessage(error), "error");
+    } finally {
+      checkbox.disabled = false;
+    }
   }
 
   async function handleDepartmentAction(button) {
@@ -1271,7 +1396,13 @@
       if (view && view.type) {
         otherQuery.type = view.type;
       } else {
-        otherQuery.types = "other,minutes,proposal,report,other_attachments";
+        var allowedOtherTypes = ["other", "minutes", "proposal", "report", "custody"].filter(function (t) {
+          return hasDepartmentPermission(t);
+        });
+        if (hasDepartmentPermission("other")) {
+          allowedOtherTypes.push("other_attachments");
+        }
+        otherQuery.types = allowedOtherTypes.length ? allowedOtherTypes.join(",") : "other";
       }
       return otherQuery;
     }
@@ -1352,6 +1483,11 @@
       el("incomingCount").textContent = stats.incoming;
       el("outgoingCount").textContent = stats.outgoing;
       if (el("otherCount")) el("otherCount").textContent = stats.other || 0;
+      if (el("otherOnlyCount")) el("otherOnlyCount").textContent = stats.otherOnly || 0;
+      if (el("minutesCount")) el("minutesCount").textContent = stats.minutes || 0;
+      if (el("proposalCount")) el("proposalCount").textContent = stats.proposal || 0;
+      if (el("reportCount")) el("reportCount").textContent = stats.report || 0;
+      if (el("custodyCount")) el("custodyCount").textContent = stats.custody || 0;
       el("totalCount").textContent = stats.activeDocuments;
       el("monthCount").textContent = stats.thisMonth || 0;
     } catch (error) {
@@ -1359,9 +1495,80 @@
         el("incomingCount").textContent = "0";
         el("outgoingCount").textContent = "0";
         if (el("otherCount")) el("otherCount").textContent = "0";
+        if (el("otherOnlyCount")) el("otherOnlyCount").textContent = "0";
+        if (el("minutesCount")) el("minutesCount").textContent = "0";
+        if (el("proposalCount")) el("proposalCount").textContent = "0";
+        if (el("reportCount")) el("reportCount").textContent = "0";
+        if (el("custodyCount")) el("custodyCount").textContent = "0";
         el("totalCount").textContent = "0";
         el("monthCount").textContent = "0";
       }
+    }
+  }
+
+  function formatBreakdownMonthName(monthStr) {
+    var parts = String(monthStr || "").split("-");
+    var monthNum = parseInt(parts[1], 10);
+    var isEn = window.I18N && window.I18N.getLanguage() === "en";
+    var arMonths = [
+      "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
+      "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"
+    ];
+    var enMonths = [
+      "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+      "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+    ];
+    if (monthNum >= 1 && monthNum <= 12) {
+      return isEn ? enMonths[monthNum - 1] : arMonths[monthNum - 1];
+    }
+    return monthStr;
+  }
+
+  async function openStatsBreakdownModal() {
+    var body = el("statsBreakdownBody");
+    if (!body) return;
+    renderLoading(body, _t("loading"));
+    showModal("statsBreakdownModal");
+    try {
+      var data = await api.get("/stats/breakdown");
+      var years = Array.isArray(data.years) ? data.years : [];
+      if (!years.length) {
+        renderEmpty(body, _t("stats_breakdown_empty") || "لا توجد معاملات مسجلة لعرض تفاصيلها.");
+        return;
+      }
+      var summaryHtml =
+        '<div class="stats-breakdown-summary">' +
+        "<strong>" + escapeHTML(_t("stats_breakdown_total_label") || "إجمالي المعاملات النشطة") + "</strong>" +
+        '<span class="stats-year-total">' + escapeHTML(String(data.total || 0)) + "</span>" +
+        "</div>";
+      var yearsHtml = years
+        .map(function (yr) {
+          var yearTitle = _t("stats_year_label", { year: yr.year });
+          var yearTotal = _t("stats_transactions_count", { count: yr.total });
+          var monthsHtml = (yr.months || [])
+            .map(function (m) {
+              return (
+                '<div class="stats-month-chip">' +
+                "<span>" + escapeHTML(formatBreakdownMonthName(m.month)) + "</span>" +
+                "<strong>" + escapeHTML(String(m.count)) + "</strong>" +
+                "</div>"
+              );
+            })
+            .join("");
+          return (
+            '<div class="stats-year-card">' +
+            '<div class="stats-year-header">' +
+            "<h3>" + escapeHTML(yearTitle) + "</h3>" +
+            '<span class="stats-year-total">' + escapeHTML(yearTotal) + "</span>" +
+            "</div>" +
+            '<div class="stats-months-grid">' + monthsHtml + "</div>" +
+            "</div>"
+          );
+        })
+        .join("");
+      body.innerHTML = summaryHtml + '<div class="stats-breakdown-years">' + yearsHtml + "</div>";
+    } catch (error) {
+      renderError(body, errorMessage(error));
     }
   }
 
@@ -1428,14 +1635,13 @@
     if (!select) return;
     select.innerHTML = "";
     if (allowAll) {
-      select.innerHTML =
-        '<option value="incoming">' + escapeHTML(_t("type_incoming")) + '</option>' +
-        '<option value="outgoing">' + escapeHTML(_t("type_outgoing")) + '</option>' +
-        '<option value="other">' + escapeHTML(_t("type_other")) + '</option>' +
-        '<option value="other_attachments">' + escapeHTML(_t("type_other_attachments")) + '</option>' +
-        '<option value="minutes">' + escapeHTML(_t("type_minutes")) + '</option>' +
-        '<option value="proposal">' + escapeHTML(_t("type_proposal")) + '</option>' +
-        '<option value="report">' + escapeHTML(_t("type_report")) + '</option>';
+      var allTypes = ["incoming", "outgoing", "other", "minutes", "proposal", "report", "custody"];
+      select.innerHTML = allTypes
+        .filter(function (t) { return hasDepartmentPermission(t) || t === type; })
+        .map(function (t) {
+          return '<option value="' + escapeHTML(t) + '">' + escapeHTML(getTypeLabel(t)) + "</option>";
+        })
+        .join("");
     } else if (type === "incoming") {
       select.innerHTML = '<option value="incoming">' + escapeHTML(_t("type_incoming")) + '</option>';
     } else if (type === "outgoing") {
@@ -1445,15 +1651,22 @@
     } else if (type === "custody") {
       select.innerHTML = '<option value="custody">' + escapeHTML(_t("type_custody")) + '</option>';
     } else {
-      var opts = [
-        '<option value="other">' + escapeHTML(_t("type_other")) + '</option>',
-        '<option value="minutes">' + escapeHTML(_t("type_minutes")) + '</option>',
-        '<option value="proposal">' + escapeHTML(_t("type_proposal")) + '</option>',
-        '<option value="report">' + escapeHTML(_t("type_report")) + '</option>'
-      ];
+      var otherGroupTypes = ["other", "minutes", "proposal", "report", "custody"];
+      var opts = otherGroupTypes
+        .filter(function (t) { return hasDepartmentPermission(t) || t === type; })
+        .map(function (t) {
+          return '<option value="' + escapeHTML(t) + '">' + escapeHTML(getTypeLabel(t)) + "</option>";
+        });
       select.innerHTML = opts.join("");
     }
     select.value = type;
+  }
+
+  function updateDeliveredToVisibility(docType) {
+    var field = el("deliveredToField");
+    if (!field) return;
+    var show = docType === "incoming" && hasDepartmentPermission("delivered_to");
+    field.hidden = !show;
   }
 
   function updateDocumentFormLabels(type, isEdit) {
@@ -1464,7 +1677,8 @@
     var isMinutes = type === "minutes";
     var isProposal = type === "proposal";
     var isReport = type === "report";
-    var isOtherGroup = isOther || isOtherAttachments || isMinutes || isProposal || isReport;
+    var isCustody = type === "custody";
+    var isOtherGroup = isOther || isOtherAttachments || isMinutes || isProposal || isReport || isCustody;
 
     if (isEdit) {
       el("formTitle").textContent = _t("edit_doc_title");
@@ -1480,9 +1694,12 @@
       el("formTitle").textContent = _t("create_proposal_title");
     } else if (isReport) {
       el("formTitle").textContent = _t("create_report_title");
+    } else if (isCustody) {
+      el("formTitle").textContent = _t("create_custody_title");
     } else {
       el("formTitle").textContent = _t("create_other_title");
     }
+    updateDeliveredToVisibility(type);
 
     var dateLabel = document.querySelector('label[for="date"]');
     var refLabel = document.querySelector('label[for="reference"]');
@@ -1598,6 +1815,9 @@
     el("sender").value = doc ? (doc.sender || "") : "";
     updateSenderFieldState(state.documentType, Boolean(doc), doc ? doc.sender : undefined);
     el("recipient").value = doc ? doc.recipient : "";
+    if (el("deliveredTo")) {
+      el("deliveredTo").value = doc && doc.deliveredTo ? doc.deliveredTo : "";
+    }
     el("department").value = doc && doc.department
       ? doc.department.id
       : isAdmin()
@@ -2066,7 +2286,8 @@
       docType === "other_attachments" ||
       docType === "minutes" ||
       docType === "proposal" ||
-      docType === "report";
+      docType === "report" ||
+      docType === "custody";
     var dateVal = el("date").value.trim();
     if (!dateVal) {
       if (isOtherGroup) {
@@ -2117,6 +2338,9 @@
       recipient: el("recipient").value.trim(),
       notes: el("notes").value.trim()
     };
+    if (docType === "incoming" && hasDepartmentPermission("delivered_to") && el("deliveredTo")) {
+      payload.deliveredTo = el("deliveredTo").value.trim() || null;
+    }
     // نوع المراسلة نية إنشاء صريحة من القسم الذي فتح النافذة. في التعديل
     // لا نرسله إطلاقاً كي يبقى النوع المخزَّن دون تغيير.
     if (createMode) payload.type = docType;
@@ -2405,6 +2629,7 @@
     date: "field_date",
     sender: "field_sender",
     recipient: "field_recipient",
+    deliveredTo: "field_delivered_to",
     departmentId: "field_dept",
     notes: "field_notes"
   };
@@ -2619,13 +2844,18 @@
           [_t("field_date"), doc.date ? formatDate(doc.date) : "—"],
           [_t("field_dept"), doc.department ? doc.department.name : _t("unspecified")],
           [_t("field_sender"), doc.sender || "—"],
-          [_t("field_recipient"), doc.recipient || "—"],
+          [_t("field_recipient"), doc.recipient || "—"]
+        ];
+        if (doc.type === "incoming" && (doc.deliveredTo || hasDepartmentPermission("delivered_to"))) {
+          fields.push([_t("field_delivered_to") || "سلمت إلى", doc.deliveredTo || "—"]);
+        }
+        fields = fields.concat([
           [_t("field_notes"), doc.notes || "—"],
           [_t("field_created_by"), doc.createdByName || "—"],
           [_t("field_created_at"), formatDateTime(doc.createdAt)],
           [_t("field_updated_by"), doc.updatedByName || "—"],
           [_t("field_updated_at"), formatDateTime(doc.updatedAt)]
-        ];
+        ]);
       }
       if (deleted) {
         fields.push([_t("field_deleted_by"), doc.deletedByName || "—"]);
@@ -3396,12 +3626,43 @@
     }
   }
 
+  async function loadPublicSettings() {
+    try {
+      var data = await api.get("/settings/public");
+      if (data) {
+        if (data.systemName) state.systemSettings.systemName = data.systemName;
+        if (data.defaultLanguage) state.systemSettings.defaultLanguage = data.defaultLanguage;
+        if (window.I18N && window.I18N.applyDefaultLanguage && data.defaultLanguage) {
+          window.I18N.applyDefaultLanguage(data.defaultLanguage);
+        }
+        applySystemBranding();
+      }
+    } catch (e) {
+      applySystemBranding();
+    }
+  }
+
   async function loadSystemSettings() {
     try {
       var data = await api.get("/settings");
       state.uploadMaxMb = data.uploadMaxMb || 25;
+      state.systemSettings = {
+        uploadMaxMb: data.uploadMaxMb || 25,
+        systemName: data.systemName || "هاتف ليبيا",
+        defaultLanguage: data.defaultLanguage || "ar",
+        sessionTtlHours: data.sessionTtlHours || 24,
+        supportTicketsEnabled: data.supportTicketsEnabled !== false
+      };
       var sel = el("maxUploadSizeSelect");
       if (sel) sel.value = String(state.uploadMaxMb);
+      if (el("settingSystemName")) el("settingSystemName").value = state.systemSettings.systemName;
+      if (el("settingDefaultLanguage")) el("settingDefaultLanguage").value = state.systemSettings.defaultLanguage;
+      if (el("settingSessionHours")) el("settingSessionHours").value = String(state.systemSettings.sessionTtlHours);
+      if (el("settingSupportTicketsEnabled")) {
+        el("settingSupportTicketsEnabled").checked = Boolean(state.systemSettings.supportTicketsEnabled);
+      }
+      applySystemBranding();
+      if (state.user) applyRoleUI();
       updateUploadHints();
     } catch (e) {
       /* ignore */
@@ -3424,6 +3685,42 @@
     }
   }
 
+  async function submitGeneralSettings(event) {
+    event.preventDefault();
+    var form = el("settingsForm");
+    var submitBtn = form ? form.querySelector('button[type="submit"]') : null;
+    var systemName = el("settingSystemName").value.trim();
+    var defaultLanguage = el("settingDefaultLanguage").value;
+    var sessionTtlHours = parseInt(el("settingSessionHours").value, 10);
+    var supportTicketsEnabled = el("settingSupportTicketsEnabled")
+      ? Boolean(el("settingSupportTicketsEnabled").checked)
+      : true;
+    if (!systemName) return;
+    if (submitBtn) setBusy(submitBtn, true, _t("saving"));
+    try {
+      var res = await api.patch("/settings", {
+        systemName: systemName,
+        defaultLanguage: defaultLanguage,
+        sessionTtlHours: sessionTtlHours,
+        supportTicketsEnabled: supportTicketsEnabled
+      });
+      state.systemSettings = {
+        uploadMaxMb: res.uploadMaxMb || state.uploadMaxMb,
+        systemName: res.systemName || systemName,
+        defaultLanguage: res.defaultLanguage || defaultLanguage,
+        sessionTtlHours: res.sessionTtlHours || sessionTtlHours,
+        supportTicketsEnabled: res.supportTicketsEnabled !== false
+      };
+      applySystemBranding();
+      applyRoleUI();
+      toast(_t("general_settings_saved") || "تم حفظ الإعدادات العامة بنجاح.");
+    } catch (err) {
+      toast(errorMessage(err), "error");
+    } finally {
+      if (submitBtn) setBusy(submitBtn, false);
+    }
+  }
+
   function updateUploadHints() {
     var maxMb = state.uploadMaxMb || 25;
     var hint = el("attachmentHint");
@@ -3443,6 +3740,10 @@
   async function loadSupportTickets() {
     var container = el("ticketsListContainer");
     if (!container) return;
+    if (!isAdmin() && !(state.systemSettings && state.systemSettings.supportTicketsEnabled)) {
+      container.innerHTML = "";
+      return;
+    }
     renderLoading(container, "جارٍ تحميل تذاكر الدعم الفني…");
     try {
       var data = await api.get("/tickets");
@@ -4081,7 +4382,13 @@
     if (!isAdmin() && (pageId === "departments" || pageId === "users" || pageId === "audit")) {
       pageId = "dashboard";
     }
-    if (pageId === "custody" && !canAccessCustody()) {
+    if (pageId === "incoming" && !hasDepartmentPermission("incoming")) {
+      pageId = "dashboard";
+    }
+    if (pageId === "outgoing" && !hasDepartmentPermission("outgoing")) {
+      pageId = "dashboard";
+    }
+    if (pageId === "other" && !hasAnyOtherPermission()) {
       pageId = "dashboard";
     }
     state.currentPage = pageId;
@@ -4099,8 +4406,11 @@
     if (pageId === "dashboard") {
       loadDashboardStats();
       loadDocumentsView("dashboard");
-    } else if (pageId === "incoming" || pageId === "outgoing" || pageId === "other" || pageId === "custody") {
+    } else if (pageId === "incoming" || pageId === "outgoing") {
       loadDocumentsView(pageId);
+    } else if (pageId === "other") {
+      loadDashboardStats();
+      loadDocumentsView("other");
     } else if (pageId === "archive") {
       loadDepartmentsForSelects();
       loadDocumentsView("archive");
@@ -4113,6 +4423,7 @@
     } else if (pageId === "settings") {
       loadSettingsPage();
     } else if (pageId === "about") {
+      await loadSystemSettings();
       loadSupportTickets();
     }
   }
@@ -4641,6 +4952,7 @@
     }
 
     window.addEventListener("archive:languagechange", function () {
+      applySystemBranding();
       el("today").textContent = _t("today_prefix") + formatDate(todayString());
       el("pageTitle").textContent = getPageTitle(state.currentPage);
       fillDepartmentSelects();
@@ -4713,6 +5025,52 @@
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           navigate();
+        }
+      });
+    });
+
+    var archiveStatCard = el("archiveStatCard");
+    if (archiveStatCard) {
+      archiveStatCard.addEventListener("click", openStatsBreakdownModal);
+      archiveStatCard.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          openStatsBreakdownModal();
+        }
+      });
+    }
+    if (el("closeStatsBreakdownModal")) {
+      el("closeStatsBreakdownModal").addEventListener("click", function () {
+        hideModal("statsBreakdownModal");
+      });
+    }
+    if (el("closeStatsBreakdownModalBtn")) {
+      el("closeStatsBreakdownModalBtn").addEventListener("click", function () {
+        hideModal("statsBreakdownModal");
+      });
+    }
+    if (el("goToArchiveFromStatsBtn")) {
+      el("goToArchiveFromStatsBtn").addEventListener("click", function () {
+        hideModal("statsBreakdownModal");
+        showPage("archive");
+      });
+    }
+    if (el("statsBreakdownModal")) {
+      el("statsBreakdownModal").addEventListener("click", function (event) {
+        if (event.target === el("statsBreakdownModal")) hideModal("statsBreakdownModal");
+      });
+    }
+
+    document.querySelectorAll("[data-quick-add]").forEach(function (card) {
+      function openQuickAdd() {
+        var docType = card.dataset.quickAdd;
+        if (docType) openDocumentForm("create", null, docType);
+      }
+      card.addEventListener("click", openQuickAdd);
+      card.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          openQuickAdd();
         }
       });
     });
@@ -4826,9 +5184,6 @@
     if (el("replaceFileInput")) {
       el("replaceFileInput").addEventListener("change", handleReplaceFileSelection);
     }
-    el("documentModal").addEventListener("click", function (event) {
-      if (event.target === el("documentModal")) closeDocumentModal();
-    });
 
     el("closeDetailModal").addEventListener("click", function () {
       hideModal("detailModal");
@@ -4866,9 +5221,6 @@
     el("cancelUserButton").addEventListener("click", function () {
       hideModal("userModal");
     });
-    el("userModal").addEventListener("click", function (event) {
-      if (event.target === el("userModal")) hideModal("userModal");
-    });
     el("addUserButton").addEventListener("click", function () {
       openUserModal("create", null);
     });
@@ -4887,11 +5239,6 @@
     if (el("cancelFileTypeButton")) {
       el("cancelFileTypeButton").addEventListener("click", function () {
         hideModal("fileTypeModal");
-      });
-    }
-    if (el("fileTypeModal")) {
-      el("fileTypeModal").addEventListener("click", function (event) {
-        if (event.target === el("fileTypeModal")) hideModal("fileTypeModal");
       });
     }
     if (el("fileTypeForm")) {
@@ -4975,15 +5322,9 @@
         toast("انتظر انتهاء رفع المرفقات قبل إغلاق النافذة.", "error");
         return;
       }
-      hideModal("documentModal");
+      // النوافذ التي تحتوي حقول إدخال (مثل documentModal و userModal و fileTypeModal) لا تُغلق عند الضغط على Escape أو خارجها لمنع فقدان البيانات.
       hideModal("detailModal");
-      hideModal("editAttachmentModal");
-      hideModal("userModal");
-      hideModal("ticketChatModal");
-      hideModal("createTicketModal");
-      hideModal("editTicketModal");
-      hideModal("fileTypeModal");
-      if (promptResolver) resolvePrompt(null);
+      hideModal("statsBreakdownModal");
       if (confirmResolver) resolveConfirm(false);
     });
 
@@ -5301,6 +5642,14 @@
     el("includeInactiveDepartments").addEventListener("change", function () {
       loadDepartmentListPage();
     });
+    if (el("departmentList")) {
+      el("departmentList").addEventListener("change", function (event) {
+        var permInput = event.target && event.target.closest ? event.target.closest("[data-dept-perm]") : null;
+        if (permInput) {
+          handleDepartmentPermissionToggle(permInput);
+        }
+      });
+    }
 
     if (el("usersRoleFilter")) {
       el("usersRoleFilter").addEventListener("change", function () {
@@ -5343,6 +5692,9 @@
     el("auditRefreshButton").addEventListener("click", loadAudit);
 
     el("changePasswordForm").addEventListener("submit", submitChangePassword);
+    if (el("settingsForm")) {
+      el("settingsForm").addEventListener("submit", submitGeneralSettings);
+    }
 
     var saveUploadBtn = el("saveUploadSettingsBtn");
     if (saveUploadBtn) {
@@ -5498,6 +5850,7 @@
     });
     bindEvents();
     window.addEventListener("hashchange", checkUrlHash);
+    await loadPublicSettings();
     try {
       await loadSession();
       checkUrlHash();

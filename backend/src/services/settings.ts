@@ -26,3 +26,69 @@ export async function getUploadMaxMb(pool: Pool, fallbackMb: number): Promise<nu
     return fallbackMb;
   }
 }
+
+export async function getSystemName(pool: Pool, fallbackName: string = 'هاتف ليبيا'): Promise<string> {
+  try {
+    const raw = (await getSetting(pool, 'system_name', fallbackName)).trim();
+    return raw.length > 0 ? raw : fallbackName;
+  } catch {
+    return fallbackName;
+  }
+}
+
+export async function getDefaultLanguage(pool: Pool): Promise<'ar' | 'en'> {
+  try {
+    const raw = await getSetting(pool, 'default_language', 'ar');
+    return raw === 'en' ? 'en' : 'ar';
+  } catch {
+    return 'ar';
+  }
+}
+
+export async function getSessionTtlHours(pool: Pool, fallbackHours: number): Promise<number> {
+  try {
+    const raw = await getSetting(pool, 'session_ttl_hours', String(fallbackHours));
+    const parsed = parseInt(raw, 10);
+    return Number.isFinite(parsed) && parsed >= 1 && parsed <= 720 ? parsed : fallbackHours;
+  } catch {
+    return fallbackHours;
+  }
+}
+
+export async function isSupportTicketsEnabled(pool: Pool): Promise<boolean> {
+  try {
+    const raw = await getSetting(pool, 'support_tickets_enabled', 'true');
+    return raw !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+export interface AllSettingsSnapshot {
+  uploadMaxMb: number;
+  systemName: string;
+  defaultLanguage: 'ar' | 'en';
+  sessionTtlHours: number;
+  supportTicketsEnabled: boolean;
+}
+
+export async function getAllSettings(
+  pool: Pool,
+  defaults: { uploadMaxMb: number; sessionTtlHours: number },
+): Promise<AllSettingsSnapshot> {
+  const [uploadMaxMb, systemName, defaultLanguage, sessionTtlHours, supportTicketsEnabled] =
+    await Promise.all([
+      getUploadMaxMb(pool, defaults.uploadMaxMb),
+      getSystemName(pool),
+      getDefaultLanguage(pool),
+      getSessionTtlHours(pool, defaults.sessionTtlHours),
+      isSupportTicketsEnabled(pool),
+    ]);
+  return {
+    uploadMaxMb,
+    systemName,
+    defaultLanguage,
+    sessionTtlHours,
+    supportTicketsEnabled,
+  };
+}

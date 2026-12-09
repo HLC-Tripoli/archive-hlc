@@ -11,6 +11,7 @@ import {
 } from '../lib/security.js';
 import type { AuthGuards } from '../plugins/auth.js';
 import { writeAudit } from '../services/audit.js';
+import { getSessionTtlHours } from '../services/settings.js';
 import {
   createSession,
   destroySession,
@@ -87,6 +88,8 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       validatePassword(body.password);
       const passwordHash = await hashPassword(body.password);
 
+      const ttlHours = await getSessionTtlHours(pool, config.sessionTtlHours);
+
       const created = await withTransaction(pool, async (client) => {
         await client.query('SELECT pg_advisory_xact_lock(918273645)');
         const adminCount = await countActiveAdmins(client);
@@ -120,14 +123,17 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
         );
 
         const session = await createSession(client, user.id, {
-          ttlHours: config.sessionTtlHours,
+          ttlHours,
           ip: auditContext.ip,
           userAgent: auditContext.userAgent,
         });
         return { user, session };
       });
 
-      reply.setCookie(SESSION_COOKIE_NAME, created.session.token, guards.sessionCookieOptions);
+      reply.setCookie(SESSION_COOKIE_NAME, created.session.token, {
+        ...guards.sessionCookieOptions,
+        maxAge: ttlHours * 3600,
+      });
       return reply.code(201).send({
         user: created.user,
         csrfToken: created.session.csrfToken,
@@ -194,8 +200,9 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
         throw ApiError.unauthorized('اسم المستخدم أو كلمة المرور غير صحيحة.');
       }
 
+      const ttlHours = await getSessionTtlHours(pool, config.sessionTtlHours);
       const session = await createSession(pool, user.id, {
-        ttlHours: config.sessionTtlHours,
+        ttlHours,
         ip: auditContext.ip,
         userAgent: auditContext.userAgent,
       });
@@ -206,7 +213,10 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
         auditContext,
       );
 
-      reply.setCookie(SESSION_COOKIE_NAME, session.token, guards.sessionCookieOptions);
+      reply.setCookie(SESSION_COOKIE_NAME, session.token, {
+        ...guards.sessionCookieOptions,
+        maxAge: ttlHours * 3600,
+      });
       return {
         user: {
           id: user.id,
@@ -217,6 +227,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
           departmentId: user.departmentId,
           departmentName: user.departmentName,
           departmentActive: user.departmentActive,
+          departmentPermissions: user.departmentPermissions,
           permissions: user.permissions,
         },
         csrfToken: session.csrfToken,

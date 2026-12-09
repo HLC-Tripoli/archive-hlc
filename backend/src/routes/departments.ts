@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import { withTransaction } from '../db/pool.js';
 import { ApiError } from '../lib/errors.js';
+import { DEPARTMENT_PERMISSIONS } from '../lib/permissions.js';
 import type { AuthGuards } from '../plugins/auth.js';
 import { writeAudit, type AuditContext } from '../services/audit.js';
 import {
@@ -76,12 +77,18 @@ export function registerDepartmentRoutes(app: FastifyInstance, deps: DepartmentR
           type: 'object',
           additionalProperties: false,
           required: ['name'],
-          properties: { name: { type: 'string', minLength: 1, maxLength: 100 } },
+          properties: {
+            name: { type: 'string', minLength: 1, maxLength: 100 },
+            permissions: {
+              type: 'array',
+              items: { type: 'string', enum: [...DEPARTMENT_PERMISSIONS] },
+            },
+          },
         },
       },
     },
     async (request, reply) => {
-      const body = request.body as { name: string };
+      const body = request.body as { name: string; permissions?: string[] };
       const name = normalizeDepartmentName(body.name);
       if (!name) throw ApiError.badRequest('invalid_name', 'اسم الإدارة مطلوب.');
 
@@ -90,7 +97,7 @@ export function registerDepartmentRoutes(app: FastifyInstance, deps: DepartmentR
         userAgent: (request.headers['user-agent'] ?? '') || null,
       };
       const created = await withTransaction(pool, async (client) => {
-        const department = await createDepartment(client, name);
+        const department = await createDepartment(client, name, body.permissions);
         await writeAudit(
           client,
           {
@@ -123,13 +130,17 @@ export function registerDepartmentRoutes(app: FastifyInstance, deps: DepartmentR
           properties: {
             name: { type: 'string', minLength: 1, maxLength: 100 },
             isActive: { type: 'boolean' },
+            permissions: {
+              type: 'array',
+              items: { type: 'string', enum: [...DEPARTMENT_PERMISSIONS] },
+            },
           },
         },
       },
     },
     async (request) => {
       const { id } = request.params as { id: string };
-      const body = request.body as { name?: string; isActive?: boolean };
+      const body = request.body as { name?: string; isActive?: boolean; permissions?: string[] };
       const existing = await getDepartmentById(pool, id);
       if (!existing) throw ApiError.notFound('الإدارة غير موجودة.');
       const name = body.name !== undefined ? normalizeDepartmentName(body.name) : undefined;
@@ -151,7 +162,11 @@ export function registerDepartmentRoutes(app: FastifyInstance, deps: DepartmentR
             );
           }
         }
-        const department = await updateDepartment(client, id, { name, isActive: body.isActive });
+        const department = await updateDepartment(client, id, {
+          name,
+          isActive: body.isActive,
+          permissions: body.permissions,
+        });
         if (!department) throw ApiError.notFound('الإدارة غير موجودة.');
         await writeAudit(
           client,
@@ -161,7 +176,7 @@ export function registerDepartmentRoutes(app: FastifyInstance, deps: DepartmentR
             action: 'department.updated',
             entityType: 'department',
             entityId: id,
-            details: { changed: { name, isActive: body.isActive } },
+            details: { changed: { name, isActive: body.isActive, permissions: body.permissions } },
           },
           auditContext,
         );

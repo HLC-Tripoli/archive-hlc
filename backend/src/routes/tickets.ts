@@ -12,6 +12,7 @@ import {
   createNotification,
   notifyAdmins,
 } from '../services/notifications.js';
+import { isSupportTicketsEnabled } from '../services/settings.js';
 import type { StorageProvider } from '../services/storage/types.js';
 import {
   addTicketMessage,
@@ -89,10 +90,20 @@ async function validateTicketImage(buffer: Buffer): Promise<void> {
   }
 }
 
-export function registerTicketRoutes(app: FastifyInstance, deps: TicketRoutesDeps): void {
+export function registerTicketRoutes(outerApp: FastifyInstance, deps: TicketRoutesDeps): void {
   const { pool, guards, storage, config } = deps;
 
-  // استرجاع قائمة التذاكر (الموظف يرى تذاكره فقط، المدير يرى الكل)
+  void outerApp.register(async (app) => {
+    app.addHook('preHandler', async (request) => {
+      if (request.authUser && request.authUser.role !== 'admin') {
+        const enabled = await isSupportTicketsEnabled(pool);
+        if (!enabled) {
+          throw ApiError.forbidden('نظام تذاكر الدعم الفني معطّل حالياً من قِبل مدير المنظومة.');
+        }
+      }
+    });
+
+    // استرجاع قائمة التذاكر (الموظف يرى تذاكره فقط، المدير يرى الكل)
   app.get(
     '/tickets',
     { preHandler: guards.requireAuth },
@@ -557,4 +568,5 @@ export function registerTicketRoutes(app: FastifyInstance, deps: TicketRoutesDep
       return { success: true };
     },
   );
+  });
 }

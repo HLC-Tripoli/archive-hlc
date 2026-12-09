@@ -1,6 +1,10 @@
 import type { Pool } from 'pg';
 import type { Queryable } from '../db/pool.js';
-import { VALID_PERMISSIONS } from '../lib/permissions.js';
+import {
+  DEFAULT_DEPARTMENT_PERMISSIONS,
+  DEPARTMENT_PERMISSIONS,
+  VALID_PERMISSIONS,
+} from '../lib/permissions.js';
 import { containsPattern } from '../lib/sql.js';
 import type { UserRole } from './sessions.js';
 
@@ -12,6 +16,7 @@ export interface UserRecord {
   departmentId: string | null;
   departmentName: string | null;
   departmentActive: boolean | null;
+  departmentPermissions: string[];
   role: UserRole;
   isActive: boolean;
   permissions: string[];
@@ -31,6 +36,7 @@ interface UserRow {
   department_id: string | null;
   department_name: string | null;
   department_active: boolean | null;
+  department_permissions?: string[] | null;
   role: UserRole;
   is_active: boolean;
   permissions?: string[] | null;
@@ -46,6 +52,7 @@ interface UserRow {
 const USER_COLUMNS = `
   u.id, u.username, u.display_name, u.employee_number, u.department_id,
   dep.name AS department_name, dep.is_active AS department_active,
+  dep.permissions AS department_permissions,
   u.role, u.is_active, u.permissions, u.created_at, u.last_login_at`;
 
 const USER_FROM = `
@@ -67,6 +74,14 @@ function toRecord(row: UserRow): UserRecord {
     departmentId: row.department_id,
     departmentName: row.department_name,
     departmentActive: row.department_active,
+    departmentPermissions:
+      row.role === 'admin'
+        ? [...DEPARTMENT_PERMISSIONS]
+        : Array.isArray(row.department_permissions)
+          ? row.department_permissions
+          : row.department_id
+            ? [...DEFAULT_DEPARTMENT_PERMISSIONS]
+            : [],
     role: row.role,
     isActive: row.is_active,
     permissions: perms,

@@ -42,8 +42,8 @@ test('GET /version returns current application version and header', async () => 
   const res = await apiRequest(context.app, employeeClient, 'GET', '/version');
   assert.equal(res.statusCode, 200);
   const body = res.json() as { version: string };
-  assert.equal(body.version, '1.0.65');
-  assert.equal(res.headers['x-app-version'], '1.0.65');
+  assert.equal(body.version, '1.0.66');
+  assert.equal(res.headers['x-app-version'], '1.0.66');
 });
 
 test('GET /settings returns default uploadMaxMb', async () => {
@@ -292,4 +292,134 @@ test('Support ticket image attachments: upload on create, download, reply with i
   // 5. Cleanup: Admin deletes ticket
   const delRes = await apiRequest(context.app, adminClient, 'DELETE', `/tickets/${created.id}`);
   assert.equal(delRes.statusCode, 200);
+});
+
+test('General settings and support tickets toggle work properly and restrict non-admins when disabled', async () => {
+  const pubRes = await context.app.inject({ method: 'GET', url: '/api/v1/settings/public' });
+  assert.equal(pubRes.statusCode, 200);
+  const pubBody = pubRes.json() as { systemName: string; defaultLanguage: string };
+  assert.ok(pubBody.systemName.length > 0);
+  assert.ok(['ar', 'en'].includes(pubBody.defaultLanguage));
+
+  const patchRes = await apiRequest(context.app, adminClient, 'PATCH', '/settings', {
+    payload: {
+      systemName: 'منظومة الاختبار',
+      defaultLanguage: 'en',
+      sessionTtlHours: 48,
+      supportTicketsEnabled: false,
+    },
+  });
+  assert.equal(patchRes.statusCode, 200);
+  const patchBody = patchRes.json() as {
+    systemName: string;
+    defaultLanguage: string;
+    sessionTtlHours: number;
+    supportTicketsEnabled: boolean;
+  };
+  assert.equal(patchBody.systemName, 'منظومة الاختبار');
+  assert.equal(patchBody.defaultLanguage, 'en');
+  assert.equal(patchBody.sessionTtlHours, 48);
+  assert.equal(patchBody.supportTicketsEnabled, false);
+
+  // Employee is blocked from /tickets while disabled
+  const empBlocked = await apiRequest(context.app, employeeClient, 'GET', '/tickets');
+  assert.equal(empBlocked.statusCode, 403);
+
+  // Admin can still access /tickets
+  const adminOk = await apiRequest(context.app, adminClient, 'GET', '/tickets');
+  assert.equal(adminOk.statusCode, 200);
+
+  // Restore defaults
+  const restoreRes = await apiRequest(context.app, adminClient, 'PATCH', '/settings', {
+    payload: {
+      systemName: 'هاتف ليبيا',
+      defaultLanguage: 'ar',
+      sessionTtlHours: 24,
+      supportTicketsEnabled: true,
+    },
+  });
+  assert.equal(restoreRes.statusCode, 200);
+
+  const empRestored = await apiRequest(context.app, employeeClient, 'GET', '/tickets');
+  assert.equal(empRestored.statusCode, 200);
+});
+
+test('Department permissions, incoming deliveredTo field, and /stats/breakdown enforce and track accurately', async () => {
+  // Get employee's department id
+  const deptsRes = await apiRequest(context.app, employeeClient, 'GET', '/departments');
+  assert.equal(deptsRes.statusCode, 200);
+  const deptId = (deptsRes.json() as { items: Array<{ id: string }> }).items[0]!.id;
+
+  // Initially employee cannot set custody or deliveredTo
+  const custodyDenied = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
+    payload: { type: 'custody', title: 'عهدة بدون صلاحية' },
+  });
+  assert.equal(custodyDenied.statusCode, 403);
+
+  const deliveredDenied = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
+    payload: {
+      type: 'incoming',
+      reference: 'IN-DELIV-DENIED',
+      title: 'وارد غير مسموح بتسليمه',
+      date: '2026-12-09',
+      deliveredTo: 'مكتب المدير',
+    },
+  });
+  assert.equal(deliveredDenied.statusCode, 403);
+
+  // Admin enables custody and delivered_to on employee's department, and disables outgoing
+  const permPatch = await apiRequest(context.app, adminClient, 'PATCH', `/departments/${deptId}`, {
+    payload: { permissions: ['incoming', 'other', 'custody', 'delivered_to'] },
+  });
+  assert.equal(permPatch.statusCode, 200);
+
+  const outgoingDenied = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
+    payload: {
+      type: 'outgoing',
+      reference: 'OUT-DENIED',
+      title: 'صادر غير مسموح',
+      date: '2026-12-09',
+    },
+  });
+  assert.equal(outgoingDenied.statusCode, 403);
+
+  // Now custody and deliveredTo succeed
+  const custodyOk = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
+    payload: { type: 'custody', title: 'جهاز حاسوب محمول' },
+  });
+  assert.equal(custodyOk.statusCode, 201);
+
+  const deliveredOk = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
+    payload: {
+      type: 'incoming',
+      reference: 'IN-DELIV-OK',
+      title: 'معاملة مسلّمة',
+      date: '2026-12-09',
+      deliveredTo: 'قسم الشبكات',
+    },
+  });
+  assert.equal(deliveredOk.statusCode, 201);
+  const createdDoc = (deliveredOk.json() as { document: { id: string; deliveredTo: string } }).document;
+  assert.equal(createdDoc.deliveredTo, 'قسم الشبكات');
+
+  // Search by deliveredTo works
+  const searchRes = await apiRequest(context.app, employeeClient, 'GET', '/documents?q=الشبكات');
+  assert.equal(searchRes.statusCode, 200);
+  const searchItems = (searchRes.json() as { items: Array<{ id: string }> }).items;
+  assert.ok(searchItems.some((item) => item.id === createdDoc.id));
+
+  // Breakdown endpoint returns yearly/monthly stats
+  const breakdownRes = await apiRequest(context.app, employeeClient, 'GET', '/stats/breakdown');
+  assert.equal(breakdownRes.statusCode, 200);
+  const breakdown = breakdownRes.json() as {
+    total: number;
+    years: Array<{ year: number; total: number; months: Array<{ month: string; count: number }> }>;
+  };
+  assert.ok(breakdown.total >= 2);
+  assert.ok(breakdown.years.length >= 1);
+
+  // Restore standard permissions on department
+  await apiRequest(context.app, adminClient, 'PATCH', `/departments/${deptId}`, {
+    payload: { permissions: ['incoming', 'outgoing', 'other', 'proposal', 'minutes', 'report'] },
+  });
 });

@@ -1,6 +1,10 @@
 import type { Pool } from 'pg';
 import type { Queryable } from '../db/pool.js';
-import { VALID_PERMISSIONS } from '../lib/permissions.js';
+import {
+  DEFAULT_DEPARTMENT_PERMISSIONS,
+  DEPARTMENT_PERMISSIONS,
+  VALID_PERMISSIONS,
+} from '../lib/permissions.js';
 import { randomToken, safeEqual, sha256Hex } from '../lib/security.js';
 
 export const SESSION_COOKIE_NAME = 'hlc_session';
@@ -18,6 +22,7 @@ export interface SessionUserInfo {
   departmentName: string | null;
   /** حالة الإدارة الحالية من قاعدة البيانات، وليس من قيمة قديمة في الجلسة. */
   departmentActive: boolean | null;
+  departmentPermissions: string[];
   permissions: string[];
 }
 
@@ -45,6 +50,7 @@ interface SessionRow {
   department_id: string | null;
   department_name: string | null;
   department_active: boolean | null;
+  department_permissions?: string[] | null;
   permissions?: string[] | null;
 }
 
@@ -68,7 +74,8 @@ export async function findSessionWithUser(pool: Pool, token: string): Promise<Se
   const { rows } = await pool.query<SessionRow>(
     `SELECT s.id AS session_id, s.user_id, s.csrf_token, s.expires_at,
             u.username, u.display_name, u.role, u.is_active, u.permissions,
-            u.department_id, dep.name AS department_name, dep.is_active AS department_active
+            u.department_id, dep.name AS department_name, dep.is_active AS department_active,
+            dep.permissions AS department_permissions
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        LEFT JOIN departments dep ON dep.id = u.department_id
@@ -107,6 +114,14 @@ export async function findSessionWithUser(pool: Pool, token: string): Promise<Se
       departmentId: row.department_id,
       departmentName: row.department_name,
       departmentActive: row.department_active,
+      departmentPermissions:
+        row.role === 'admin'
+          ? [...DEPARTMENT_PERMISSIONS]
+          : Array.isArray(row.department_permissions)
+            ? row.department_permissions
+            : row.department_id
+              ? [...DEFAULT_DEPARTMENT_PERMISSIONS]
+              : [],
       permissions:
         row.role === 'admin'
           ? [...VALID_PERMISSIONS]

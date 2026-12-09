@@ -5,8 +5,10 @@ import { buildCsv } from '../lib/csv.js';
 import { isValidIsoDate } from '../lib/dates.js';
 import { ApiError } from '../lib/errors.js';
 import { TYPE_LABELS } from '../lib/labels.js';
+import { hasDepartmentPermission, type DepartmentPermission } from '../lib/permissions.js';
 import { isUuid } from '../lib/validation.js';
 import type { AuthGuards } from '../plugins/auth.js';
+import type { SessionUserInfo } from '../services/sessions.js';
 import {
   DOCUMENT_STATUSES,
   DOCUMENT_TYPES,
@@ -16,6 +18,7 @@ import {
   collectDocumentsForCsv,
   getDashboardStats,
   getReportSummary,
+  getStatsBreakdown,
   type ReportSummaryFilters,
 } from '../services/stats.js';
 
@@ -69,12 +72,25 @@ function formatDateStamp(date: Date = new Date()): string {
   return `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, '0')}${String(date.getDate()).padStart(2, '0')}`;
 }
 
+function allowedTypesForStats(user: SessionUserInfo): DocumentTypeDb[] | undefined {
+  if (user.role === 'admin') return undefined;
+  return DOCUMENT_TYPES.filter((t) => {
+    const perm = (t === 'other_attachments' ? 'other' : t) as DepartmentPermission;
+    return hasDepartmentPermission(user, perm);
+  });
+}
+
 export function registerStatsRoutes(app: FastifyInstance, deps: StatsRoutesDeps): void {
   const { pool, guards } = deps;
 
   app.get('/stats/dashboard', { preHandler: guards.requireAuth }, async (request) => {
     const access = resolveDocumentAccessScope(request.authUser!);
-    return getDashboardStats(pool, access);
+    return getDashboardStats(pool, access, allowedTypesForStats(request.authUser!));
+  });
+
+  app.get('/stats/breakdown', { preHandler: guards.requireAuth }, async (request) => {
+    const access = resolveDocumentAccessScope(request.authUser!);
+    return getStatsBreakdown(pool, access, allowedTypesForStats(request.authUser!));
   });
 
   app.get(

@@ -136,7 +136,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
 
   app.addHook('onSend', async (_request, reply) => {
-    reply.header('X-App-Version', '1.0.65');
+    reply.header('X-App-Version', '1.0.66');
   });
 
   const guards = buildAuthGuards({ pool, config });
@@ -183,7 +183,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   await app.register(
     async (instance) => {
-      instance.get('/version', async () => ({ version: '1.0.65' }));
+      instance.get('/version', async () => ({ version: '1.0.66' }));
       registerHealthRoutes(instance, { pool, storage });
       registerAuthRoutes(instance, { pool, config, guards });
       registerUserRoutes(instance, { pool, config, guards });
@@ -191,7 +191,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       registerDocumentRoutes(instance, { pool, guards, storage });
       registerFileRoutes(instance, { pool, guards, storage, config, optimizer });
       registerFileTypeRoutes(instance, { pool, guards });
-      registerSettingsRoutes(instance, { pool, guards, defaultUploadMaxMb: config.uploadMaxMb });
+      registerSettingsRoutes(instance, {
+        pool,
+        guards,
+        defaultUploadMaxMb: config.uploadMaxMb,
+        defaultSessionTtlHours: config.sessionTtlHours,
+      });
       registerTicketRoutes(instance, { pool, guards, storage, config });
       registerNotificationRoutes(instance, { pool, guards });
       registerStatsRoutes(instance, { pool, guards });

@@ -4,7 +4,13 @@ import { withTransaction } from '../db/pool.js';
 import { resolveDocumentAccessScope } from '../lib/access.js';
 import { isValidIsoDate } from '../lib/dates.js';
 import { ApiError } from '../lib/errors.js';
-import { assertPermission } from '../lib/permissions.js';
+import {
+  assertDepartmentPermission,
+  assertPermission,
+  hasDepartmentPermission,
+  type DepartmentPermission,
+} from '../lib/permissions.js';
+import type { SessionUserInfo } from '../services/sessions.js';
 import { isUuid } from '../lib/validation.js';
 import type { AuthGuards } from '../plugins/auth.js';
 import { writeAudit, type AuditContext } from '../services/audit.js';
@@ -59,6 +65,7 @@ const BODY_PROPERTIES = {
   date: { type: ['string', 'null'], maxLength: 10 },
   sender: { type: 'string', maxLength: 200 },
   recipient: { type: 'string', maxLength: 200 },
+  deliveredTo: { type: ['string', 'null'], maxLength: 200 },
   // نسمح بفراغات زائدة في المخطط ثم نطبّق الحد بعد التشذيب في الخدمة.
   sequenceNumber: { type: ['string', 'null'], maxLength: SEQUENCE_NUMBER_MAX_LENGTH + 200 },
   // ملاحظة: استخدام مصفوفة الأنواع (بدل anyOf) ضروري لأن Fastify/Ajv مع coerceTypes
@@ -125,6 +132,15 @@ function auditContextOf(request: {
   };
 }
 
+function docTypeToDeptPerm(type: DocumentTypeDb): DepartmentPermission {
+  return type === 'other_attachments' ? 'other' : (type as DepartmentPermission);
+}
+
+function allowedDocTypesForUser(user: SessionUserInfo): DocumentTypeDb[] | undefined {
+  if (user.role === 'admin') return undefined;
+  return DOCUMENT_TYPES.filter((t) => hasDepartmentPermission(user, docTypeToDeptPerm(t)));
+}
+
 export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoutesDeps): void {
   const { pool, guards, storage } = deps;
 
@@ -148,12 +164,8 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
       }
       const includeDeleted = access.isAdmin ? query.includeDeleted : false;
 
-      if (
-        query.type === 'custody' &&
-        !access.isAdmin &&
-        request.authUser!.departmentName !== 'الشؤون الإدارية'
-      ) {
-        throw ApiError.forbidden('هذا القسم مخصص لإدارة الشؤون الإدارية ومدير المنظومة فقط.');
+      if (query.type) {
+        assertDepartmentPermission(request.authUser!, docTypeToDeptPerm(query.type));
       }
 
       let parsedTypes: DocumentTypeDb[] | undefined;
@@ -162,9 +174,10 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
           .split(',')
           .map((s) => s.trim())
           .filter((s) => (DOCUMENT_TYPES as readonly string[]).includes(s)) as DocumentTypeDb[];
-        if (candidateTypes.length > 0) {
-          parsedTypes = candidateTypes;
-        }
+        const permittedTypes = access.isAdmin
+          ? candidateTypes
+          : candidateTypes.filter((t) => hasDepartmentPermission(request.authUser!, docTypeToDeptPerm(t)));
+        parsedTypes = permittedTypes;
       }
 
       const result = await listDocuments(
@@ -173,6 +186,7 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
           q: query.q?.trim() || undefined,
           type: query.type,
           types: parsedTypes,
+          allowedTypes: allowedDocTypesForUser(request.authUser!),
           departmentId: query.departmentId,
           dateFrom: query.dateFrom,
           dateTo: query.dateTo,
@@ -198,6 +212,7 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
       if (!isUuid(id)) throw ApiError.notFound('المعاملة غير موجودة.');
       const document = await getDocumentById(pool, id, access);
       if (!document) throw ApiError.notFound('المعاملة غير موجودة.');
+      assertDepartmentPermission(request.authUser!, docTypeToDeptPerm(document.type));
       return { document };
     },
   );
@@ -235,12 +250,13 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
         type: DocumentTypeDb;
       };
       const access = resolveDocumentAccessScope(request.authUser!);
-      if (
-        body.type === 'custody' &&
-        !access.isAdmin &&
-        request.authUser!.departmentName !== 'الشؤون الإدارية'
-      ) {
-        throw ApiError.forbidden('هذا القسم مخصص لإدارة الشؤون الإدارية ومدير المنظومة فقط.');
+      assertDepartmentPermission(request.authUser!, docTypeToDeptPerm(body.type));
+      const deliveredTo = body.deliveredTo?.trim() || null;
+      if (deliveredTo) {
+        if (body.type !== 'incoming') {
+          throw ApiError.badRequest('invalid_delivered_to', 'حقل "سلمت إلى" متاح للمراسلات الواردة فقط.');
+        }
+        assertDepartmentPermission(request.authUser!, 'delivered_to');
       }
       let date = (body.date ?? '').trim();
       if (!date) {
@@ -299,6 +315,7 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
             date,
             sender: (body.sender ?? '').trim(),
             recipient: (body.recipient ?? '').trim(),
+            deliveredTo,
             sequenceNumber,
             departmentId: body.departmentId ?? null,
             notes: (body.notes ?? '').trim(),
@@ -379,6 +396,15 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
       if (body.date !== undefined) patch.date = body.date?.trim() || null;
       if (body.sender !== undefined) patch.sender = body.sender.trim();
       if (body.recipient !== undefined) patch.recipient = body.recipient.trim();
+      if (body.deliveredTo !== undefined) {
+        const nextDeliveredTo = body.deliveredTo?.trim() || null;
+        const targetTypeForDelivery = body.type ?? existing.type;
+        if (nextDeliveredTo && targetTypeForDelivery !== 'incoming') {
+          throw ApiError.badRequest('invalid_delivered_to', 'حقل "سلمت إلى" متاح للمراسلات الواردة فقط.');
+        }
+        assertDepartmentPermission(request.authUser!, 'delivered_to');
+        patch.deliveredTo = nextDeliveredTo;
+      }
       if (body.sequenceNumber !== undefined) {
         const sequenceNumber = normalizeSequenceNumber(body.sequenceNumber);
         if (sequenceNumber && sequenceNumber.length > SEQUENCE_NUMBER_MAX_LENGTH) {
@@ -392,12 +418,15 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
       if (body.departmentId !== undefined) patch.departmentId = body.departmentId;
       if (body.notes !== undefined) patch.notes = body.notes.trim();
       const targetType = patch.type ?? existing.type;
+      assertDepartmentPermission(request.authUser!, docTypeToDeptPerm(existing.type));
+      assertDepartmentPermission(request.authUser!, docTypeToDeptPerm(targetType));
       const isOtherGroup =
         targetType === 'other' ||
         targetType === 'minutes' ||
         targetType === 'proposal' ||
         targetType === 'report' ||
-        targetType === 'other_attachments';
+        targetType === 'other_attachments' ||
+        targetType === 'custody';
       if (patch.title !== undefined && !patch.title) {
         throw ApiError.badRequest('invalid_title', 'موضوع الرسالة مطلوب.');
       }

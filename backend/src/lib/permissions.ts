@@ -24,3 +24,46 @@ export function assertPermission(user: SessionUserInfo, permission: Permission):
     throw new ApiError(403, 'permission_denied', `ليس لديك صلاحية ${permission}.`);
   }
 }
+
+export const DEPARTMENT_PERMISSIONS = [
+  'incoming',
+  'outgoing',
+  'other',
+  'proposal',
+  'minutes',
+  'report',
+  'custody',
+  'delivered_to',
+] as const;
+export type DepartmentPermission = (typeof DEPARTMENT_PERMISSIONS)[number];
+
+export const DEFAULT_DEPARTMENT_PERMISSIONS: readonly DepartmentPermission[] = [
+  'incoming',
+  'outgoing',
+  'other',
+  'proposal',
+  'minutes',
+  'report',
+];
+
+export function hasDepartmentPermission(
+  user: SessionUserInfo,
+  permission: DepartmentPermission,
+): boolean {
+  if (user.role === 'admin') return true;
+  if (!Array.isArray(user.departmentPermissions)) return false;
+  return user.departmentPermissions.includes(permission);
+}
+
+export function assertDepartmentPermission(
+  user: SessionUserInfo,
+  permission: DepartmentPermission,
+): void {
+  if (!hasDepartmentPermission(user, permission)) {
+    throw new ApiError(
+      403,
+      'department_permission_denied',
+      'إدارتك لا تملك صلاحية الوصول إلى هذا القسم أو الميزة.',
+    );
+  }
+}

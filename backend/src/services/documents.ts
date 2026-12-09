@@ -62,6 +62,7 @@ export interface DocumentListItem {
   date: string;
   sender: string;
   recipient: string;
+  deliveredTo: string | null;
   department: DocumentDepartmentRef | null;
   filesCount: number;
   createdByName: string | null;
@@ -82,6 +83,7 @@ export interface DocumentListFilters {
   q?: string;
   type?: DocumentTypeDb;
   types?: DocumentTypeDb[];
+  allowedTypes?: DocumentTypeDb[];
   departmentId?: string;
   dateFrom?: string;
   dateTo?: string;
@@ -139,6 +141,7 @@ interface DocumentListRow {
   transaction_date: string;
   sender: string;
   recipient: string;
+  delivered_to: string | null;
   department_id: string | null;
   department_name: string | null;
   files_count: number;
@@ -165,6 +168,7 @@ function toListItem(row: DocumentListRow | DocumentDetailRow): DocumentListItem 
     date: row.transaction_date,
     sender: row.sender,
     recipient: row.recipient,
+    deliveredTo: row.delivered_to ?? null,
     department:
       row.department_id && row.department_name
         ? { id: row.department_id, name: row.department_name }
@@ -181,7 +185,7 @@ function toListItem(row: DocumentListRow | DocumentDetailRow): DocumentListItem 
 const LIST_SELECT = `
   SELECT doc.id, doc.reference, doc.sequence_number, doc.title, doc.doc_type,
          to_char(doc.transaction_date, 'YYYY-MM-DD') AS transaction_date,
-         doc.sender, doc.recipient, doc.department_id, dep.name AS department_name,
+         doc.sender, doc.recipient, doc.delivered_to, doc.department_id, dep.name AS department_name,
          (SELECT count(*)::int FROM document_files f WHERE f.document_id = doc.id AND f.archived_at IS NULL) AS files_count,
          creator.display_name AS created_by_name,
          updater.display_name AS updated_by_name,
@@ -217,9 +221,13 @@ export async function listDocuments(
       `(lower(doc.reference) LIKE ${pattern} ESCAPE '\\' OR lower(doc.sequence_number) LIKE ${pattern} ESCAPE '\\' ` +
         `OR lower(doc.title) LIKE ${pattern} ESCAPE '\\' ` +
         `OR lower(doc.sender) LIKE ${pattern} ESCAPE '\\' OR lower(doc.recipient) LIKE ${pattern} ESCAPE '\\' ` +
+        `OR lower(doc.delivered_to) LIKE ${pattern} ESCAPE '\\' ` +
         `OR doc.notes ILIKE ${pattern} ESCAPE '\\' ` +
         `OR dep.name ILIKE ${pattern} ESCAPE '\\')`,
     );
+  }
+  if (filters.allowedTypes) {
+    conditions.push(`doc.doc_type = ANY(${addParam(filters.allowedTypes)})`);
   }
   if (filters.types && filters.types.length > 0) {
     conditions.push(`doc.doc_type = ANY(${addParam(filters.types)})`);
@@ -276,7 +284,7 @@ export async function getDocumentById(
   const { rows } = await db.query<DocumentDetailRow>(
     `SELECT doc.id, doc.reference, doc.sequence_number, doc.title, doc.doc_type,
             to_char(doc.transaction_date, 'YYYY-MM-DD') AS transaction_date,
-            doc.sender, doc.recipient, doc.department_id, dep.name AS department_name,
+            doc.sender, doc.recipient, doc.delivered_to, doc.department_id, dep.name AS department_name,
             doc.notes,
             (SELECT count(*)::int FROM document_files f WHERE f.document_id = doc.id AND f.archived_at IS NULL) AS files_count,
             creator.display_name AS created_by_name,
@@ -312,6 +320,7 @@ export interface DocumentInput {
   date?: string | null;
   sender?: string;
   recipient?: string;
+  deliveredTo?: string | null;
   sequenceNumber?: string | null;
   departmentId?: string | null;
   notes?: string;
@@ -326,6 +335,7 @@ const PATCH_COLUMNS: Record<keyof DocumentInput, string> = {
   date: 'transaction_date',
   sender: 'sender',
   recipient: 'recipient',
+  deliveredTo: 'delivered_to',
   sequenceNumber: 'sequence_number',
   departmentId: 'department_id',
   notes: 'notes',
@@ -348,12 +358,13 @@ export async function insertDocument(
   const titleVal = (input.title ?? '').trim() || null;
   const senderVal = (input.sender ?? '').trim();
   const recipientVal = (input.recipient ?? '').trim();
+  const deliveredToVal = (input.deliveredTo ?? '').trim() || null;
   const notesVal = (input.notes ?? '').trim();
   const { rows } = await db.query<{ id: string }>(
     `INSERT INTO documents
-       (reference, title, doc_type, transaction_date, sender, recipient, sequence_number,
+       (reference, title, doc_type, transaction_date, sender, recipient, delivered_to, sequence_number,
         department_id, status, notes, created_by, updated_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12)
      RETURNING id`,
     [
       refVal,
@@ -362,6 +373,7 @@ export async function insertDocument(
       dateVal,
       senderVal,
       recipientVal,
+      deliveredToVal,
       input.sequenceNumber,
       departmentId,
       DEFAULT_DOCUMENT_STATUS,
@@ -412,6 +424,7 @@ export async function updateDocument(
     transaction_date: string;
     sender: string;
     recipient: string;
+    delivered_to: string | null;
     department_id: string | null;
     department_name: string | null;
     notes: string;
@@ -419,7 +432,7 @@ export async function updateDocument(
   }>(
     `SELECT doc.reference, doc.sequence_number, doc.title, doc.doc_type,
             to_char(doc.transaction_date, 'YYYY-MM-DD') AS transaction_date,
-            doc.sender, doc.recipient, doc.department_id, dep.name AS department_name,
+            doc.sender, doc.recipient, doc.delivered_to, doc.department_id, dep.name AS department_name,
             doc.notes, doc.deleted_at
        FROM documents doc
        LEFT JOIN departments dep ON dep.id = doc.department_id
@@ -473,7 +486,7 @@ export async function updateDocument(
       afterNorm = normalizeDiffValue(nextRaw);
     } else {
       const columnToCurrent: Record<
-        'reference' | 'sequenceNumber' | 'title' | 'type' | 'date',
+        'reference' | 'sequenceNumber' | 'title' | 'type' | 'date' | 'deliveredTo',
         string | null
       > = {
         reference: existingRow.reference,
@@ -481,6 +494,7 @@ export async function updateDocument(
         title: existingRow.title,
         type: existingRow.doc_type,
         date: existingRow.transaction_date,
+        deliveredTo: existingRow.delivered_to,
       };
       beforeNorm = normalizeDiffValue(columnToCurrent[key]);
       afterNorm = normalizeDiffValue(value as string | null);
