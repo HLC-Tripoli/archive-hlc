@@ -6,7 +6,7 @@
     <title>أرشيف هاتف ليبيا الإلكتروني</title>
     <meta name="theme-color" content="#f4f6f9" />
     <script src="./js/theme-pre.js"></script>
-    <link rel="stylesheet" href="./css/style.css?v=1.0.68" />
+    <link rel="stylesheet" href="./css/style.css?v=1.0.69" />
     <link rel="icon" href="./img/logo.svg" />
     <meta name="referrer" content="same-origin" />
   </head>
@@ -86,8 +86,10 @@
               id="backToDashboardButton"
               class="back-button"
               type="button"
-              title="الرجوع إلى لوحة التحكم"
-              aria-label="الرجوع إلى لوحة التحكم"
+              title="الرجوع إلى الصفحة الرئيسية"
+              aria-label="الرجوع إلى الصفحة الرئيسية"
+              data-i18n-title="back_to_dashboard"
+              data-i18n-aria="back_to_dashboard"
               hidden
             >
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -693,12 +695,38 @@
             <!-- Team Members Section -->
             <div class="custom-section-head">
               <div>
-                <h2 class="custom-section-title" data-i18n="about_section_title">فريق التطوير والبرمجة</h2>
-                <p class="custom-section-desc" data-i18n="about_section_desc">المهندسون القائمون على تصميم وتطوير وصيانة المنظومة</p>
+                <h2 class="custom-section-title" data-i18n="about_section_title">فريق الإشراف والتطوير</h2>
+                <p class="custom-section-desc" data-i18n="about_section_desc">القائمون على الإشراف وتطوير وصيانة المنظومة</p>
               </div>
             </div>
 
             <div class="custom-cards-grid">
+              <!-- Supervisor: Ayman Alrapti -->
+              <article class="custom-team-card">
+                <div class="custom-card-ambient" aria-hidden="true"></div>
+                <div class="custom-avatar-wrap">
+                  <div class="custom-avatar-ring" aria-hidden="true"></div>
+                  <div class="custom-avatar">
+                    <span data-i18n="about_sup_initials">أ</span>
+                  </div>
+                </div>
+                <h3 class="custom-card-name" data-i18n="about_sup_name">ايمن عبداللطيف الرابطي</h3>
+                <span class="custom-role-chip">
+                  <svg class="team-icon team-icon-xs" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z" />
+                  </svg>
+                  <span data-i18n="about_role_sup">مشرف المنظومة</span>
+                </span>
+                <div class="custom-card-actions">
+                  <a href="mailto:a.alrapti@hlc.ly" class="custom-email-btn">
+                    <svg class="team-icon team-icon-sm" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" aria-hidden="true">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M21.75 6.75v10.5a2.25 2.25 0 0 1-2.25 2.25h-15a2.25 2.25 0 0 1-2.25-2.25V6.75m19.5 0A2.25 2.25 0 0 0 19.5 4.5h-15a2.25 2.25 0 0 0-2.25 2.25m19.5 0v.243a2.25 2.25 0 0 1-1.07 1.916l-7.5 4.615a2.25 2.25 0 0 1-2.36 0L3.32 8.91a2.25 2.25 0 0 1-1.07-1.916V6.75" />
+                    </svg>
+                    <span dir="ltr">a.alrapti@hlc.ly</span>
+                  </a>
+                </div>
+              </article>
+
               <!-- Developer 1: Mohand Benyousef -->
               <article class="custom-team-card">
                 <div class="custom-card-ambient" aria-hidden="true"></div>
@@ -1498,8 +1526,8 @@
     </div>
 
     <script src="./js/theme.js"></script>
-    <script src="./js/api.js?v=1.0.68"></script>
-    <script src="./js/i18n.js?v=1.0.68"></script>
-    <script src="./js/script.js?v=1.0.68"></script>
+    <script src="./js/api.js?v=1.0.69"></script>
+    <script src="./js/i18n.js?v=1.0.69"></script>
+    <script src="./js/script.js?v=1.0.69"></script>
   </body>
 </html>
