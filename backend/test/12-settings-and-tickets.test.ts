@@ -42,8 +42,8 @@ test('GET /version returns current application version and header', async () => 
   const res = await apiRequest(context.app, employeeClient, 'GET', '/version');
   assert.equal(res.statusCode, 200);
   const body = res.json() as { version: string };
-  assert.equal(body.version, '1.0.66');
-  assert.equal(res.headers['x-app-version'], '1.0.66');
+  assert.equal(body.version, '1.0.67');
+  assert.equal(res.headers['x-app-version'], '1.0.67');
 });
 
 test('GET /settings returns default uploadMaxMb', async () => {
@@ -422,4 +422,32 @@ test('Department permissions, incoming deliveredTo field, and /stats/breakdown e
   await apiRequest(context.app, adminClient, 'PATCH', `/departments/${deptId}`, {
     payload: { permissions: ['incoming', 'outgoing', 'other', 'proposal', 'minutes', 'report'] },
   });
+});
+
+test('GET /audit enriches documentReference, documentTitle, and departmentName for readability', async () => {
+  const deptsRes = await apiRequest(context.app, adminClient, 'GET', '/departments');
+  const dept = (deptsRes.json() as { items: Array<{ id: string; name: string }> }).items[0]!;
+
+  await apiRequest(context.app, adminClient, 'PATCH', `/departments/${dept.id}`, {
+    payload: { name: dept.name },
+  });
+
+  const auditRes = await apiRequest(context.app, adminClient, 'GET', '/audit?pageSize=20');
+  assert.equal(auditRes.statusCode, 200);
+  const auditBody = auditRes.json() as {
+    items: Array<{
+      action: string;
+      entityType: string | null;
+      documentReference: string | null;
+      documentTitle: string | null;
+      departmentName: string | null;
+    }>;
+  };
+  const deptAudit = auditBody.items.find((row) => row.action === 'department.updated');
+  assert.ok(deptAudit);
+  assert.equal(deptAudit.departmentName, dept.name);
+
+  const docAudit = auditBody.items.find((row) => row.action === 'document.created');
+  assert.ok(docAudit);
+  assert.ok(docAudit.documentTitle);
 });

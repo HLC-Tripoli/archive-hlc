@@ -176,7 +176,10 @@ export function registerDepartmentRoutes(app: FastifyInstance, deps: DepartmentR
             action: 'department.updated',
             entityType: 'department',
             entityId: id,
-            details: { changed: { name, isActive: body.isActive, permissions: body.permissions } },
+            details: {
+              name: department.name,
+              changed: { name, isActive: body.isActive, permissions: body.permissions },
+            },
           },
           auditContext,
         );

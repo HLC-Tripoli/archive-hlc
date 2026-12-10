@@ -1815,9 +1815,11 @@ hr,
 }
 #userForm input,
 #userForm select,
+#departmentEditForm input,
 #changePasswordForm input,
 #promptForm input,
-.stacked-form input {
+.stacked-form input,
+.stacked-form select {
   width: 100%;
   padding: 12px;
   border: 1px solid var(--input-border, var(--border));

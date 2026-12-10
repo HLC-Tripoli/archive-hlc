@@ -138,7 +138,7 @@
   var LEGACY_DOCUMENTS_KEY = "hl_archive_data_v1";
   var LEGACY_DEPARTMENTS_KEY = "hl_archive_departments_v1";
 
-  var CURRENT_APP_VERSION = "1.0.66";
+  var CURRENT_APP_VERSION = "1.0.67";
 
   var notificationPollTimer = null;
   var updateCheckTimer = null;
@@ -949,17 +949,6 @@
     }
   }
 
-  var DEPT_PERM_DEFS = [
-    { key: "incoming", labelKey: "dept_perm_incoming", fallback: "الوارد" },
-    { key: "outgoing", labelKey: "dept_perm_outgoing", fallback: "الصادر" },
-    { key: "other", labelKey: "dept_perm_other", fallback: "رسائل أخرى" },
-    { key: "proposal", labelKey: "dept_perm_proposal", fallback: "مقترحات" },
-    { key: "minutes", labelKey: "dept_perm_minutes", fallback: "محاضر اجتماع" },
-    { key: "report", labelKey: "dept_perm_report", fallback: "تقارير" },
-    { key: "custody", labelKey: "dept_perm_custody", fallback: "عهدة" },
-    { key: "delivered_to", labelKey: "dept_perm_delivered_to", fallback: "سلمت إلى" }
-  ];
-
   function renderDepartmentList(items) {
     var container = el("departmentList");
     if (!items.length) {
@@ -969,7 +958,6 @@
     container.innerHTML = items
       .map(function (department) {
         var actions = "";
-        var permSection = "";
         if (isAdmin()) {
           var toggleText = department.isActive
             ? (window.I18N && window.I18N.getLanguage() === "en" ? "Disable" : "تعطيل")
@@ -986,33 +974,10 @@
             '<button type="button" class="small-button delete-button" data-dept-action="delete" data-id="' +
             escapeHTML(department.id) +
             '">' + escapeHTML(_t("delete")) + '</button>';
-
-          var deptPerms = Array.isArray(department.permissions) ? department.permissions : [];
-          var permToggles = DEPT_PERM_DEFS.map(function (def) {
-            var checked = deptPerms.indexOf(def.key) !== -1 ? " checked" : "";
-            var labelText = _t(def.labelKey) || def.fallback;
-            return (
-              '<label class="permission-toggle-item">' +
-              "<span>" + escapeHTML(labelText) + "</span>" +
-              '<span class="toggle-switch">' +
-              '<input type="checkbox" data-dept-perm="' + escapeHTML(def.key) + '" data-dept-id="' + escapeHTML(department.id) + '"' + checked + " />" +
-              '<span class="toggle-slider"></span>' +
-              "</span></label>"
-            );
-          }).join("");
-
-          permSection =
-            '<div class="department-permissions-box">' +
-            '<span class="department-permissions-title">' +
-            escapeHTML(_t("dept_permissions_label") || "صلاحيات الأقسام والأنواع المتاحة للإدارة") +
-            "</span>" +
-            '<div class="department-permissions-grid">' + permToggles + "</div>" +
-            "</div>";
         }
         var countLabel = window.I18N && window.I18N.getLanguage() === "en" ? "Documents: " : "عدد المعاملات: ";
         return (
-          '<div class="department-card">' +
-          '<div class="department-card-top">' +
+          '<div class="department-item">' +
           '<div class="department-meta">' +
           "<strong>" +
           escapeHTML(department.name) +
@@ -1027,44 +992,51 @@
           '<div class="action-buttons">' +
           actions +
           "</div>" +
-          "</div>" +
-          permSection +
           "</div>"
         );
       })
       .join("");
   }
 
-  async function handleDepartmentPermissionToggle(checkbox) {
-    var deptId = checkbox.dataset.deptId;
-    var permKey = checkbox.dataset.deptPerm;
-    var department = state.departments.find(function (item) {
-      return item.id === deptId;
+  function openDepartmentModal(department) {
+    if (!department || !el("departmentModal")) return;
+    showFormError("deptModalError", "");
+    el("deptModalId").value = department.id;
+    el("deptModalName").value = department.name || "";
+    var deptPerms = Array.isArray(department.permissions) ? department.permissions : [];
+    document.querySelectorAll("[data-dept-modal-perm]").forEach(function (input) {
+      var key = input.dataset.deptModalPerm;
+      input.checked = deptPerms.indexOf(key) !== -1;
     });
-    if (!department || !permKey) return;
+    showModal("departmentModal");
+    el("deptModalName").focus();
+  }
 
-    var prevPerms = Array.isArray(department.permissions) ? department.permissions.slice() : [];
-    var nextSet = new Set(prevPerms);
-    if (checkbox.checked) {
-      nextSet.add(permKey);
-    } else {
-      nextSet.delete(permKey);
+  async function submitDepartmentEditForm(event) {
+    event.preventDefault();
+    var deptId = el("deptModalId").value;
+    var name = el("deptModalName").value.trim();
+    if (!deptId || !name) {
+      showFormError("deptModalError", "اسم الإدارة مطلوب.");
+      return;
     }
-    var nextPerms = Array.from(nextSet);
-    checkbox.disabled = true;
-    try {
-      var res = await api.patch("/departments/" + deptId, { permissions: nextPerms });
-      if (res && res.department) {
-        department.permissions = res.department.permissions;
-      } else {
-        department.permissions = nextPerms;
+    var permissions = [];
+    document.querySelectorAll("[data-dept-modal-perm]").forEach(function (input) {
+      if (input.checked && input.dataset.deptModalPerm) {
+        permissions.push(input.dataset.deptModalPerm);
       }
-      toast(_t("dept_perm_saved") || "تم تحديث صلاحيات الإدارة بنجاح.");
+    });
+    var btn = el("saveDepartmentButton");
+    setBusy(btn, true, _t("saving"));
+    try {
+      await api.patch("/departments/" + deptId, { name: name, permissions: permissions });
+      hideModal("departmentModal");
+      toast(_t("dept_perm_saved") || "تم تحديث بيانات وصلاحيات الإدارة بنجاح.");
+      loadDepartmentListPage();
     } catch (error) {
-      checkbox.checked = prevPerms.indexOf(permKey) !== -1;
-      toast(errorMessage(error), "error");
+      showFormError("deptModalError", errorMessage(error));
     } finally {
-      checkbox.disabled = false;
+      setBusy(btn, false);
     }
   }
 
@@ -1077,20 +1049,7 @@
     if (!department) return;
 
     if (action === "rename") {
-      var name = await askText({
-        title: "تعديل اسم الإدارة",
-        label: "الاسم الجديد",
-        placeholder: department.name,
-        maxLength: 100
-      });
-      if (!name) return;
-      try {
-        await api.patch("/departments/" + id, { name: name });
-        toast("تم تعديل اسم الإدارة.");
-        loadDepartmentListPage();
-      } catch (error) {
-        toast(errorMessage(error), "error");
-      }
+      openDepartmentModal(department);
       return;
     }
 
@@ -3470,9 +3429,20 @@
     }
   }
 
+  function buildAuditDocContext(entry, d) {
+    var ref = (d && d.reference) || entry.documentReference || "";
+    var title = (d && d.title) || entry.documentTitle || "";
+    var parts = [];
+    if (ref) parts.push("الرقم الإشاري: " + ref);
+    if (title) parts.push("الموضوع: " + title);
+    return parts.length ? " (" + parts.join(" — ") + ")" : "";
+  }
+
   function formatAuditDescription(entry) {
     var act = entry.action || "";
     var d = entry.details || {};
+    var docContext = buildAuditDocContext(entry, d);
+    var fileName = d.name || d.originalName || d.filename || "";
 
     if (act === "auth.login.success") return "تسجيل دخول ناجح إلى النظام";
     if (act === "auth.login.failed") return "محاولة تسجيل دخول فاشلة" + (d.identifier ? " باسم (" + d.identifier + ")" : "");
@@ -3480,41 +3450,49 @@
     if (act === "auth.password.changed") return "تغيير كلمة المرور الخاصة بالحساب";
 
     if (act === "document.created") {
-      var ref = d.reference ? "بالرقم الإشاري: " + d.reference : "";
-      var title = d.title ? " — " + d.title : "";
-      return "تسجيل معاملة جديدة " + ref + title;
+      return "تسجيل معاملة جديدة" + docContext;
     }
     if (act === "document.updated") {
-      var ref = d.reference ? " للرقم الإشاري: " + d.reference : "";
-      return "تعديل بيانات المعاملة" + ref;
+      var fieldNames = Array.isArray(d.changedFields) && d.changedFields.length
+        ? " — الحقول: " + d.changedFields.map(getHistoryFieldLabel).join("، ")
+        : "";
+      return "تعديل بيانات المعاملة" + docContext + fieldNames;
     }
     if (act === "document.deleted") {
-      var ref = d.reference ? " للرقم الإشاري: " + d.reference : "";
-      return "حذف المعاملة" + ref;
+      return "حذف المعاملة" + docContext;
     }
     if (act === "document.restored") {
-      var ref = d.reference ? " للرقم الإشاري: " + d.reference : "";
-      return "استعادة المعاملة المحذوفة" + ref;
+      return "استعادة المعاملة المحذوفة" + docContext;
+    }
+    if (act === "document.purged") {
+      return "حذف المعاملة نهائياً" + docContext;
     }
 
     if (act === "file.uploaded") {
-      return "رفع ملف مرفق جديد: " + (d.filename || d.originalName || "ملف");
+      return "رفع ملف مرفق جديد: " + (fileName || "ملف") + docContext;
     }
     if (act === "file.downloaded") {
-      return "تنزيل ملف مرفق: " + (d.filename || "ملف");
+      return "تنزيل ملف مرفق: " + (fileName || "ملف") + docContext;
     }
     if (act === "file.viewed") {
-      return "عرض أو معاينة ملف مرفق: " + (d.filename || "ملف");
+      return "عرض أو معاينة ملف مرفق: " + (fileName || "ملف") + docContext;
     }
-    if (act === "file.deleted") {
-      return "حذف ملف مرفق: " + (d.filename || "ملف");
+    if (act === "file.replaced") {
+      var pair = (d.oldName || d.previousName || "ملف") + " ← " + (d.newName || fileName || "ملف");
+      return "استبدال ملف مرفق: " + pair + docContext;
+    }
+    if (act === "file.archived" || act === "file.deleted") {
+      return "أرشفة/حذف ملف مرفق: " + (fileName || "ملف") + docContext;
+    }
+    if (act === "file.purged") {
+      return "حذف ملف مرفق نهائياً: " + (fileName || "ملف") + docContext;
     }
 
-    if (act === "user.created") {
-      return "إنشاء حساب مستخدم جديد: " + (d.username || d.name || "");
+    if (act === "user.created" || act === "user.setup_admin") {
+      return "إنشاء حساب مستخدم جديد: " + (d.username || d.displayName || d.name || "");
     }
     if (act === "user.updated") {
-      return "تعديل بيانات المستخدم: " + (d.username || d.name || "");
+      return "تعديل بيانات المستخدم: " + (d.username || d.displayName || d.name || "");
     }
     if (act === "user.password_reset") {
       return "إعادة تعيين كلمة مرور المستخدم: " + (d.username || "");
@@ -3524,20 +3502,28 @@
     }
 
     if (act === "department.created") {
-      return "إضافة إدارة أو قسم جديد: " + (d.name || "");
+      return "إضافة إدارة أو قسم جديد: " + (d.name || entry.departmentName || "");
     }
     if (act === "department.updated") {
-      return "تعديل إدارة أو قسم: " + (d.name || "");
+      var deptName = d.name || (d.changed && d.changed.name) || entry.departmentName || "";
+      return "تعديل إدارة أو قسم" + (deptName ? ": " + deptName : "");
     }
     if (act === "department.deleted") {
-      return "حذف إدارة أو قسم: " + (d.name || "");
+      return "حذف إدارة أو قسم: " + (d.name || entry.departmentName || "");
     }
 
     if (act === "setting.updated") {
-      if (d.uploadMaxMb) {
-        return "تعديل الحد الأقصى لحجم رفع الملفات إلى " + d.uploadMaxMb + " ميجابايت";
+      var settingParts = [];
+      if (d.uploadMaxMb !== undefined) settingParts.push("حد المرفقات: " + d.uploadMaxMb + " ميجابايت");
+      if (d.systemName !== undefined) settingParts.push("اسم المنظومة: " + d.systemName);
+      if (d.defaultLanguage !== undefined) settingParts.push("اللغة الافتراضية: " + d.defaultLanguage);
+      if (d.sessionTtlHours !== undefined) settingParts.push("مدة الجلسة: " + d.sessionTtlHours + " ساعة");
+      if (d.supportTicketsEnabled !== undefined) {
+        settingParts.push("نظام التذاكر: " + (d.supportTicketsEnabled ? "مفعّل" : "معطّل"));
       }
-      return "تعديل إعدادات النظام";
+      return settingParts.length
+        ? "تعديل إعدادات النظام (" + settingParts.join(" — ") + ")"
+        : "تعديل إعدادات النظام";
     }
 
     if (act === "ticket.created") {
@@ -5029,10 +5015,10 @@
       });
     });
 
-    var archiveStatCard = el("archiveStatCard");
-    if (archiveStatCard) {
-      archiveStatCard.addEventListener("click", openStatsBreakdownModal);
-      archiveStatCard.addEventListener("keydown", function (e) {
+    var monthStatCard = el("monthStatCard");
+    if (monthStatCard) {
+      monthStatCard.addEventListener("click", openStatsBreakdownModal);
+      monthStatCard.addEventListener("keydown", function (e) {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           openStatsBreakdownModal();
@@ -5642,12 +5628,17 @@
     el("includeInactiveDepartments").addEventListener("change", function () {
       loadDepartmentListPage();
     });
-    if (el("departmentList")) {
-      el("departmentList").addEventListener("change", function (event) {
-        var permInput = event.target && event.target.closest ? event.target.closest("[data-dept-perm]") : null;
-        if (permInput) {
-          handleDepartmentPermissionToggle(permInput);
-        }
+    if (el("departmentEditForm")) {
+      el("departmentEditForm").addEventListener("submit", submitDepartmentEditForm);
+    }
+    if (el("closeDepartmentModal")) {
+      el("closeDepartmentModal").addEventListener("click", function () {
+        hideModal("departmentModal");
+      });
+    }
+    if (el("cancelDepartmentButton")) {
+      el("cancelDepartmentButton").addEventListener("click", function () {
+        hideModal("departmentModal");
       });
     }
 

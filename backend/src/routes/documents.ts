@@ -458,6 +458,8 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
               entityType: 'document',
               entityId: id,
               details: {
+                reference: patch.reference !== undefined ? patch.reference : existing.reference,
+                title: patch.title !== undefined ? patch.title : existing.title,
                 changedFields: updateResult.changedFields,
                 changes: updateResult.changes,
               },

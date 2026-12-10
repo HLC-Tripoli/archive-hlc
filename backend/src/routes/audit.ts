@@ -18,6 +18,9 @@ interface AuditRow {
   entity_type: string | null;
   entity_id: string | null;
   details: unknown;
+  document_reference: string | null;
+  document_title: string | null;
+  department_name: string | null;
   ip: string | null;
   user_agent: string | null;
   created_at: Date;
@@ -77,12 +80,12 @@ export function registerAuditRoutes(app: FastifyInstance, deps: AuditRoutesDeps)
         params.push(value);
         return `$${params.length}`;
       };
-      if (query.action) conditions.push(`action = ${addParam(query.action)}`);
-      if (query.entityType) conditions.push(`entity_type = ${addParam(query.entityType)}`);
-      if (query.entityId) conditions.push(`entity_id = ${addParam(query.entityId)}`);
-      if (query.actorUserId) conditions.push(`actor_user_id = ${addParam(query.actorUserId)}`);
-      if (query.dateFrom) conditions.push(`created_at >= ${addParam(query.dateFrom)}::date`);
-      if (query.dateTo) conditions.push(`created_at < (${addParam(query.dateTo)}::date + interval '1 day')`);
+      if (query.action) conditions.push(`a.action = ${addParam(query.action)}`);
+      if (query.entityType) conditions.push(`a.entity_type = ${addParam(query.entityType)}`);
+      if (query.entityId) conditions.push(`a.entity_id = ${addParam(query.entityId)}`);
+      if (query.actorUserId) conditions.push(`a.actor_user_id = ${addParam(query.actorUserId)}`);
+      if (query.dateFrom) conditions.push(`a.created_at >= ${addParam(query.dateFrom)}::date`);
+      if (query.dateTo) conditions.push(`a.created_at < (${addParam(query.dateTo)}::date + interval '1 day')`);
 
       const whereParams = params.slice();
       const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -90,13 +93,31 @@ export function registerAuditRoutes(app: FastifyInstance, deps: AuditRoutesDeps)
       const offset = addParam((query.page - 1) * query.pageSize);
 
       const [countResult, rowsResult] = await Promise.all([
-        pool.query<{ total: number }>(`SELECT count(*)::int AS total FROM audit_log ${where}`, whereParams),
+        pool.query<{ total: number }>(`SELECT count(*)::int AS total FROM audit_log a ${where}`, whereParams),
         pool.query<AuditRow>(
-          `SELECT id, actor_user_id, actor_username, action, entity_type, entity_id,
-                  details, ip, user_agent, created_at
-             FROM audit_log
+          `SELECT a.id, a.actor_user_id, a.actor_username, a.action, a.entity_type, a.entity_id,
+                  a.details, doc.reference AS document_reference, doc.title AS document_title,
+                  dep.name AS department_name, a.ip, a.user_agent, a.created_at
+             FROM audit_log a
+             LEFT JOIN documents doc
+               ON doc.id = CASE
+                 WHEN a.entity_type = 'document'
+                   AND a.entity_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                   THEN a.entity_id::uuid
+                 WHEN a.entity_type = 'document_file'
+                   AND (a.details->>'documentId') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                   THEN (a.details->>'documentId')::uuid
+                 ELSE NULL
+               END
+             LEFT JOIN departments dep
+               ON dep.id = CASE
+                 WHEN a.entity_type = 'department'
+                   AND a.entity_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                   THEN a.entity_id::uuid
+                 ELSE NULL
+               END
              ${where}
-            ORDER BY created_at DESC, id DESC
+            ORDER BY a.created_at DESC, a.id DESC
             LIMIT ${limit} OFFSET ${offset}`,
           params,
         ),
@@ -114,6 +135,9 @@ export function registerAuditRoutes(app: FastifyInstance, deps: AuditRoutesDeps)
           entityType: row.entity_type,
           entityId: row.entity_id,
           details: row.details,
+          documentReference: row.document_reference,
+          documentTitle: row.document_title,
+          departmentName: row.department_name,
           ip: row.ip,
           userAgent: row.user_agent,
           createdAt: row.created_at,

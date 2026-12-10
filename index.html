@@ -6,7 +6,7 @@
     <title>أرشيف هاتف ليبيا الإلكتروني</title>
     <meta name="theme-color" content="#f4f6f9" />
     <script src="./js/theme-pre.js"></script>
-    <link rel="stylesheet" href="./css/style.css?v=1.0.66" />
+    <link rel="stylesheet" href="./css/style.css?v=1.0.67" />
     <link rel="icon" href="./img/logo.svg" />
     <meta name="referrer" content="same-origin" />
   </head>
@@ -190,12 +190,12 @@
               <h2 id="otherCount">0</h2>
               <small data-i18n="stat_other_sub">محاضر وتقارير ومراسلات مسجلة</small>
             </div>
-            <div class="stat-card clickable" id="archiveStatCard" role="button" tabindex="0">
-              <div class="stat-top"><span data-i18n="stat_total">إجمالي المعاملات</span><span>🗄️</span></div>
+            <div class="stat-card clickable" id="archiveStatCard" data-page="archive" role="button" tabindex="0">
+              <div class="stat-top"><span data-i18n="stat_total">الأرشيف</span><span>🗄️</span></div>
               <h2 id="totalCount">0</h2>
-              <small data-i18n="stat_total_sub">عرض التفصيل السنوي والشهري</small>
+              <small data-i18n="stat_total_sub">معاملات نشطة في المنظومة</small>
             </div>
-            <div class="stat-card">
+            <div class="stat-card clickable" id="monthStatCard" role="button" tabindex="0">
               <div class="stat-top">
                 <span data-i18n="stat_month">هذا الشهر</span><span>🗓️</span>
               </div>
@@ -1025,6 +1025,87 @@
       </div>
     </div>
 
+    <!-- نموذج تعديل الإدارة والصلاحيات (للمدير) -->
+    <div class="modal" id="departmentModal" role="dialog" aria-modal="true" aria-labelledby="deptModalTitle">
+      <div class="modal-box">
+        <div class="modal-header">
+          <h2 id="deptModalTitle" data-i18n="dept_modal_edit">تعديل الإدارة والصلاحيات</h2>
+          <button type="button" class="close-button" id="closeDepartmentModal" aria-label="إغلاق" data-i18n-aria="close">✕</button>
+        </div>
+        <form id="departmentEditForm">
+          <div id="deptModalError" class="alert alert-error" hidden></div>
+          <input type="hidden" id="deptModalId" />
+          <label for="deptModalName" data-i18n="dept_name_label">اسم الإدارة أو القسم *</label>
+          <input id="deptModalName" type="text" maxlength="100" required />
+          <div style="margin-top: 14px;">
+            <label data-i18n="dept_permissions_label">صلاحيات الأقسام والأنواع المتاحة للإدارة</label>
+            <div id="deptModalPermissionsGrid" class="department-permissions-grid" style="margin-top: 8px;">
+              <label class="permission-toggle-item">
+                <span data-i18n="dept_perm_incoming">الوارد</span>
+                <span class="toggle-switch">
+                  <input type="checkbox" data-dept-modal-perm="incoming" />
+                  <span class="toggle-slider"></span>
+                </span>
+              </label>
+              <label class="permission-toggle-item">
+                <span data-i18n="dept_perm_outgoing">الصادر</span>
+                <span class="toggle-switch">
+                  <input type="checkbox" data-dept-modal-perm="outgoing" />
+                  <span class="toggle-slider"></span>
+                </span>
+              </label>
+              <label class="permission-toggle-item">
+                <span data-i18n="dept_perm_other">رسائل أخرى</span>
+                <span class="toggle-switch">
+                  <input type="checkbox" data-dept-modal-perm="other" />
+                  <span class="toggle-slider"></span>
+                </span>
+              </label>
+              <label class="permission-toggle-item">
+                <span data-i18n="dept_perm_proposal">مقترحات</span>
+                <span class="toggle-switch">
+                  <input type="checkbox" data-dept-modal-perm="proposal" />
+                  <span class="toggle-slider"></span>
+                </span>
+              </label>
+              <label class="permission-toggle-item">
+                <span data-i18n="dept_perm_minutes">محاضر اجتماع</span>
+                <span class="toggle-switch">
+                  <input type="checkbox" data-dept-modal-perm="minutes" />
+                  <span class="toggle-slider"></span>
+                </span>
+              </label>
+              <label class="permission-toggle-item">
+                <span data-i18n="dept_perm_report">تقارير</span>
+                <span class="toggle-switch">
+                  <input type="checkbox" data-dept-modal-perm="report" />
+                  <span class="toggle-slider"></span>
+                </span>
+              </label>
+              <label class="permission-toggle-item">
+                <span data-i18n="dept_perm_custody">عهدة</span>
+                <span class="toggle-switch">
+                  <input type="checkbox" data-dept-modal-perm="custody" />
+                  <span class="toggle-slider"></span>
+                </span>
+              </label>
+              <label class="permission-toggle-item">
+                <span data-i18n="dept_perm_delivered_to">سلمت إلى</span>
+                <span class="toggle-switch">
+                  <input type="checkbox" data-dept-modal-perm="delivered_to" />
+                  <span class="toggle-slider"></span>
+                </span>
+              </label>
+            </div>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="button" id="saveDepartmentButton" data-i18n="save">حفظ</button>
+            <button type="button" class="button secondary-button" id="cancelDepartmentButton" data-i18n="cancel">إلغاء</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
     <!-- نافذة إضافة صيغة ملف جديدة -->
     <div class="modal" id="fileTypeModal" role="dialog" aria-modal="true">
       <div class="modal-box modal-box-small">
@@ -1413,8 +1494,8 @@
     </div>
 
     <script src="./js/theme.js"></script>
-    <script src="./js/api.js?v=1.0.66"></script>
-    <script src="./js/i18n.js?v=1.0.66"></script>
-    <script src="./js/script.js?v=1.0.66"></script>
+    <script src="./js/api.js?v=1.0.67"></script>
+    <script src="./js/i18n.js?v=1.0.67"></script>
+    <script src="./js/script.js?v=1.0.67"></script>
   </body>
 </html>
