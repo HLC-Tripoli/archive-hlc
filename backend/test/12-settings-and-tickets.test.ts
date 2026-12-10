@@ -432,6 +432,17 @@ test('GET /audit enriches documentReference, documentTitle, and departmentName f
     payload: { name: dept.name },
   });
 
+  const createdDocRes = await apiRequest(context.app, adminClient, 'POST', '/documents', {
+    payload: {
+      type: 'incoming',
+      reference: 'AUDIT-REF-1',
+      title: 'Audit Readable Title',
+      date: '2026-12-10',
+      departmentId: dept.id,
+    },
+  });
+  assert.equal(createdDocRes.statusCode, 201);
+
   const auditRes = await apiRequest(context.app, adminClient, 'GET', '/audit?pageSize=20');
   assert.equal(auditRes.statusCode, 200);
   const auditBody = auditRes.json() as {
@@ -449,5 +460,6 @@ test('GET /audit enriches documentReference, documentTitle, and departmentName f
 
   const docAudit = auditBody.items.find((row) => row.action === 'document.created');
   assert.ok(docAudit);
-  assert.ok(docAudit.documentTitle);
+  assert.equal(docAudit.documentReference, 'AUDIT-REF-1');
+  assert.equal(docAudit.documentTitle, 'Audit Readable Title');
 });
