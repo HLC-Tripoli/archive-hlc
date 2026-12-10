@@ -191,9 +191,20 @@
       doc_title_placeholder_optional: "اختياري - يمكن تركه فارغاً أو كتابة وصف مختصر",
       doc_dept_label: "الإدارة المختصة",
       doc_notes_label: "ملاحظات",
+      doc_notes_label_required: "ملاحظات *",
       doc_notes_placeholder: "أي تفاصيل أو ملاحظات إضافية...",
       doc_attachments_label: "المرفقات *",
+      doc_attachments_label_optional: "المرفقات",
       doc_attachments_hint: "إضافة ملفات (PDF، صور، مستندات - حد أقصى 50 م.ب لكل ملف)",
+      doc_date_minutes_label: "تاريخ محضر الاجتماع *",
+      doc_title_minutes_label: "موضوع محضر الاجتماع *",
+      doc_date_proposal_label: "تاريخ المقترح *",
+      doc_title_proposal_label: "موضوع المقترح *",
+      doc_date_report_label: "تاريخ التقرير *",
+      doc_title_report_label: "موضوع التقرير *",
+      missing_notes_error: "يرجى كتابة الملاحظات المطلوبة قبل حفظ المعاملة.",
+      ref_suggestions_header: "أرقام إشارية مشابهة مسجلة مسبقاً:",
+      ref_similarity_warning: "⚠️ تنبيه: توجد معاملة مسجلة برقم إشاري مشابه جداً ({ref} — {title}، بتاريخ {date}). تأكد من عدم التكرار قبل الحفظ.",
       attachment_required_error: "يجب إرفاق ملف واحد على الأقل قبل حفظ المعاملة.",
       attachment_upload_permission_required: "ليس لديك صلاحية رفع المرفقات المطلوبة لحفظ المعاملة.",
       choose_calendar_title: "اختر التاريخ من التقويم",
@@ -811,9 +822,20 @@
       doc_title_placeholder_optional: "Optional - can be left empty or short description",
       doc_dept_label: "Assigned Department",
       doc_notes_label: "Notes",
+      doc_notes_label_required: "Notes *",
       doc_notes_placeholder: "Any additional details or notes...",
       doc_attachments_label: "Attachments *",
+      doc_attachments_label_optional: "Attachments",
       doc_attachments_hint: "Add files (PDF, images, documents - max 50 MB per file)",
+      doc_date_minutes_label: "Minutes Date *",
+      doc_title_minutes_label: "Minutes Subject *",
+      doc_date_proposal_label: "Proposal Date *",
+      doc_title_proposal_label: "Proposal Subject *",
+      doc_date_report_label: "Report Date *",
+      doc_title_report_label: "Report Subject *",
+      missing_notes_error: "Please enter the required notes before saving.",
+      ref_suggestions_header: "Existing matching reference numbers:",
+      ref_similarity_warning: "⚠️ Warning: An active entry already exists with a very similar reference ({ref} — {title}, {date}). Please verify before saving.",
       attachment_required_error: "At least one attachment is required before saving.",
       attachment_upload_permission_required: "You do not have permission to upload the required attachments.",
       choose_calendar_title: "Pick date from calendar",
@@ -1268,6 +1290,22 @@
     return str;
   }
 
+  function setLabelText(el, text) {
+    if (!el) return;
+    var str = String(text || "");
+    if (str.endsWith(" *")) {
+      el.textContent = "";
+      el.appendChild(document.createTextNode(str.slice(0, -1)));
+      var star = document.createElement("span");
+      star.className = "required-star";
+      star.setAttribute("aria-hidden", "true");
+      star.textContent = "*";
+      el.appendChild(star);
+    } else {
+      el.textContent = str;
+    }
+  }
+
   function applyLanguage(lang, persistChoice) {
     if (lang !== "ar" && lang !== "en") lang = "ar";
     currentLang = lang;
@@ -1284,11 +1322,16 @@
     // Update document title
     document.title = t("app_title");
 
-    // Update elements with data-i18n (textContent)
+    // Update elements with data-i18n (render trailing ' *' as red required-star span on labels/headings)
     document.querySelectorAll("[data-i18n]").forEach(function (el) {
       var key = el.getAttribute("data-i18n");
       if (key) {
-        el.textContent = t(key);
+        var val = t(key);
+        if ((el.tagName === "LABEL" || el.id === "attachmentsHeading") && val.endsWith(" *")) {
+          setLabelText(el, val);
+        } else {
+          el.textContent = val;
+        }
       }
     });
 
@@ -1358,6 +1401,7 @@
   // Export to window
   window.I18N = {
     t: t,
+    setLabelText: setLabelText,
     setLanguage: setLanguage,
     applyDefaultLanguage: applyDefaultLanguage,
     toggleLanguage: toggleLanguage,

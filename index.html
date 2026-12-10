@@ -6,7 +6,7 @@
     <title>أرشيف هاتف ليبيا الإلكتروني</title>
     <meta name="theme-color" content="#f4f6f9" />
     <script src="./js/theme-pre.js"></script>
-    <link rel="stylesheet" href="./css/style.css?v=1.0.67" />
+    <link rel="stylesheet" href="./css/style.css?v=1.0.68" />
     <link rel="icon" href="./img/logo.svg" />
     <meta name="referrer" content="same-origin" />
   </head>
@@ -316,11 +316,6 @@
               <h2 id="reportCount">0</h2>
               <small data-i18n="quick_add_report">+ إضافة تقرير</small>
             </div>
-            <div class="stat-card clickable dept-perm-custody" data-quick-add="custody" data-requires-department role="button" tabindex="0">
-              <div class="stat-top"><span data-i18n="type_custody">العُهدة</span><span>📦</span></div>
-              <h2 id="custodyCount">0</h2>
-              <small data-i18n="quick_add_custody">+ إضافة عُهدة</small>
-            </div>
           </div>
           <div class="panel">
             <div class="panel-heading">
@@ -346,7 +341,6 @@
                 <option value="minutes" class="dept-perm-minutes" data-i18n="type_minutes">محاضر اجتماعات</option>
                 <option value="proposal" class="dept-perm-proposal" data-i18n="type_proposal">مقترحات</option>
                 <option value="report" class="dept-perm-report" data-i18n="type_report">تقارير</option>
-                <option value="custody" class="dept-perm-custody" data-i18n="type_custody">العُهدة</option>
               </select>
               <select id="otherSortFilter" class="view-sort-select" aria-label="ترتيب النتائج">
                 <option value="date:desc" data-i18n="sort_date_desc" selected>التاريخ (الأحدث أولاً)</option>
@@ -394,7 +388,6 @@
                 <option value="minutes" class="dept-perm-minutes" data-i18n="type_minutes">محاضر اجتماعات</option>
                 <option value="proposal" class="dept-perm-proposal" data-i18n="type_proposal">مقترحات</option>
                 <option value="report" class="dept-perm-report" data-i18n="type_report">تقارير</option>
-                <option value="custody" class="dept-perm-custody" data-i18n="type_custody">العُهدة</option>
               </select>
               <select id="departmentFilter" class="admin-only is-hidden">
                 <option value="" data-i18n="all_departments">جميع الإدارات والأقسام</option>
@@ -800,35 +793,51 @@
               <option value="report" data-i18n="type_report">تقارير</option>
             </select>
           </div>
-          <label for="date" data-i18n="doc_date_label">تاريخ الرسالة *</label>
-          <div class="date-field">
-            <input
-              id="date"
-              type="text"
-              class="date-input"
-              data-i18n-placeholder="doc_date_placeholder"
-              placeholder="يوم/شهر/سنة (DD/MM/YYYY)"
-              inputmode="numeric"
-              autocomplete="off"
-              required
-              readonly
-            />
-            <button type="button" class="date-picker-btn" tabindex="-1" data-i18n-title="choose_calendar_title" aria-label="اختر التاريخ من التقويم" title="فتح التقويم">📅</button>
-            <input type="date" class="date-native-picker" tabindex="-1" aria-hidden="true" />
+          <div id="dateFieldGroup">
+            <label for="date" data-i18n="doc_date_label">تاريخ الرسالة *</label>
+            <div class="date-field">
+              <input
+                id="date"
+                type="text"
+                class="date-input"
+                data-i18n-placeholder="doc_date_placeholder"
+                placeholder="يوم/شهر/سنة (DD/MM/YYYY)"
+                inputmode="numeric"
+                autocomplete="off"
+                required
+                readonly
+              />
+              <button type="button" class="date-picker-btn" tabindex="-1" data-i18n-title="choose_calendar_title" aria-label="اختر التاريخ من التقويم" title="فتح التقويم">📅</button>
+              <input type="date" class="date-native-picker" tabindex="-1" aria-hidden="true" />
+            </div>
           </div>
-          <label for="reference" data-i18n="doc_ref_label">الرقم الإشاري *</label>
-          <input id="reference" required maxlength="200" data-i18n-placeholder="doc_ref_placeholder" placeholder="مثال: 2026/و/001" />
-          <label for="sequenceNumber" data-i18n="doc_seq_label">رقم التسلسل</label>
-          <input id="sequenceNumber" maxlength="100" data-i18n-placeholder="doc_seq_placeholder" placeholder="مثال: 142" />
-          <label for="sender" data-i18n="doc_from_label">من</label>
-          <div class="input-with-action">
-            <input id="sender" maxlength="200" data-i18n-placeholder="doc_from_placeholder" placeholder="مثال: إدارة الشؤون الإدارية" />
-            <button type="button" id="senderEditButton" class="small-button input-action-btn is-hidden" data-i18n="edit">تعديل</button>
+          <div id="referenceFieldGroup" class="ref-field-group">
+            <label for="reference" data-i18n="doc_ref_label">الرقم الإشاري *</label>
+            <div class="ref-autocomplete-wrap">
+              <input id="reference" required maxlength="200" autocomplete="off" data-i18n-placeholder="doc_ref_placeholder" placeholder="مثال: 2026/و/001" />
+              <div id="referenceSuggestions" class="ref-suggestions" hidden></div>
+            </div>
+            <div id="referenceSimilarityWarning" class="alert alert-warning ref-warning-banner" hidden></div>
           </div>
-          <label for="recipient" data-i18n="doc_to_label">إلى</label>
-          <input id="recipient" maxlength="200" data-i18n-placeholder="doc_to_placeholder" placeholder="مثال: شركة هاتف ليبيا" />
-          <label for="title" data-i18n="doc_title_label">موضوع الرسالة *</label>
-          <input id="title" required maxlength="500" data-i18n-placeholder="doc_title_placeholder" placeholder="مثال: طلب تزويد بمعدات حاسوبية" />
+          <div id="sequenceNumberFieldGroup">
+            <label for="sequenceNumber" data-i18n="doc_seq_label">رقم التسلسل</label>
+            <input id="sequenceNumber" maxlength="100" data-i18n-placeholder="doc_seq_placeholder" placeholder="مثال: 142" />
+          </div>
+          <div id="senderFieldGroup">
+            <label for="sender" data-i18n="doc_from_label">من</label>
+            <div class="input-with-action">
+              <input id="sender" maxlength="200" data-i18n-placeholder="doc_from_placeholder" placeholder="مثال: إدارة الشؤون الإدارية" />
+              <button type="button" id="senderEditButton" class="small-button input-action-btn is-hidden" data-i18n="edit">تعديل</button>
+            </div>
+          </div>
+          <div id="recipientFieldGroup">
+            <label for="recipient" data-i18n="doc_to_label">إلى</label>
+            <input id="recipient" maxlength="200" data-i18n-placeholder="doc_to_placeholder" placeholder="مثال: شركة هاتف ليبيا" />
+          </div>
+          <div id="titleFieldGroup">
+            <label for="title" data-i18n="doc_title_label">موضوع الرسالة *</label>
+            <input id="title" required maxlength="500" data-i18n-placeholder="doc_title_placeholder" placeholder="مثال: طلب تزويد بمعدات حاسوبية" />
+          </div>
           <div id="departmentField" class="admin-only is-hidden">
             <label for="department" data-i18n="doc_dept_label">الإدارة المختصة</label>
             <select id="department">
@@ -843,7 +852,7 @@
 
           <div id="attachmentsSection" hidden>
             <hr />
-            <h3 data-i18n="doc_attachments_label">المرفقات *</h3>
+            <h3 id="attachmentsHeading" data-i18n="doc_attachments_label">المرفقات *</h3>
             <div class="attachment-upload">
               <input
                 type="file"
@@ -866,8 +875,10 @@
             <div id="attachmentList" class="attachment-list"></div>
           </div>
 
-          <label for="notes" data-i18n="doc_notes_label">ملاحظات</label>
-          <textarea id="notes" rows="3" maxlength="2000" data-i18n-placeholder="doc_notes_placeholder" placeholder="اكتب أي ملاحظات أو تفاصيل إضافية هنا..."></textarea>
+          <div id="notesFieldGroup">
+            <label for="notes" data-i18n="doc_notes_label">ملاحظات</label>
+            <textarea id="notes" rows="3" maxlength="2000" data-i18n-placeholder="doc_notes_placeholder" placeholder="اكتب أي ملاحظات أو تفاصيل إضافية هنا..."></textarea>
+          </div>
 
           <div class="form-actions">
             <button type="submit" class="button" id="saveDocumentButton" data-i18n="save">
@@ -931,7 +942,7 @@
             <option value="admin" data-i18n="role_admin">مدير النظام</option>
           </select>
           <div id="userDepartmentField">
-            <label for="userDepartment"><span data-i18n="user_dept_label">الإدارة المعيّنة</span> <span id="userDepartmentRequired">*</span></label>
+            <label for="userDepartment"><span data-i18n="user_dept_label">الإدارة المعيّنة</span> <span id="userDepartmentRequired" class="required-star">*</span></label>
             <select id="userDepartment">
               <option value="" data-i18n="unspecified">بدون إدارة (المدير فقط)</option>
             </select>
@@ -1079,13 +1090,6 @@
                 <span data-i18n="dept_perm_report">تقارير</span>
                 <span class="toggle-switch">
                   <input type="checkbox" data-dept-modal-perm="report" />
-                  <span class="toggle-slider"></span>
-                </span>
-              </label>
-              <label class="permission-toggle-item">
-                <span data-i18n="dept_perm_custody">عهدة</span>
-                <span class="toggle-switch">
-                  <input type="checkbox" data-dept-modal-perm="custody" />
                   <span class="toggle-slider"></span>
                 </span>
               </label>
@@ -1494,8 +1498,8 @@
     </div>
 
     <script src="./js/theme.js"></script>
-    <script src="./js/api.js?v=1.0.67"></script>
-    <script src="./js/i18n.js?v=1.0.67"></script>
-    <script src="./js/script.js?v=1.0.67"></script>
+    <script src="./js/api.js?v=1.0.68"></script>
+    <script src="./js/i18n.js?v=1.0.68"></script>
+    <script src="./js/script.js?v=1.0.68"></script>
   </body>
 </html>

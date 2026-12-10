@@ -3713,3 +3713,86 @@ input.input-locked {
 .stats-month-chip strong {
   color: var(--accent-text);
 }
+
+/* النجمة الحمراء للحقول الإلزامية */
+.required-star {
+  color: #dc2626;
+  font-weight: 800;
+  margin-inline-start: 2px;
+}
+:root[data-theme="dark"] .required-star {
+  color: #f87171;
+}
+
+/* تنبيه ومقترحات تشابه الرقم الإشاري */
+.alert-warning {
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(217, 119, 6, 0.45);
+  color: #92400e;
+}
+:root[data-theme="dark"] .alert-warning {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+}
+.ref-autocomplete-wrap {
+  position: relative;
+}
+.ref-suggestions {
+  margin-top: 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.12);
+  max-height: 220px;
+  overflow-y: auto;
+}
+.ref-suggestions-head {
+  padding: 6px 12px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  background: var(--surface-alt);
+  border-bottom: 1px solid var(--border);
+}
+.ref-suggestion-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+.ref-suggestion-item:last-child {
+  border-bottom: 0;
+}
+.ref-suggestion-item.is-exact-norm {
+  background: rgba(245, 158, 11, 0.1);
+}
+.ref-suggestion-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ref-suggestion-code {
+  font-weight: 700;
+  color: var(--accent-text);
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+.ref-suggestion-meta {
+  font-size: 11px;
+  color: var(--muted);
+}
+.ref-suggestion-title {
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ref-warning-banner {
+  margin-top: 8px;
+  font-weight: 600;
+  line-height: 1.5;
+}

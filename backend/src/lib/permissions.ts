@@ -32,7 +32,6 @@ export const DEPARTMENT_PERMISSIONS = [
   'proposal',
   'minutes',
   'report',
-  'custody',
   'delivered_to',
 ] as const;
 export type DepartmentPermission = (typeof DEPARTMENT_PERMISSIONS)[number];

@@ -18,6 +18,7 @@ import { getDepartmentById } from '../services/departments.js';
 import {
   DOCUMENT_STATUSES,
   DOCUMENT_TYPES,
+  findReferenceHints,
   getDocumentById,
   getDocumentHistory,
   insertDocument,
@@ -133,12 +134,15 @@ function auditContextOf(request: {
 }
 
 function docTypeToDeptPerm(type: DocumentTypeDb): DepartmentPermission {
-  return type === 'other_attachments' ? 'other' : (type as DepartmentPermission);
+  if (type === 'other_attachments' || type === 'custody') return 'other';
+  return type as DepartmentPermission;
 }
 
 function allowedDocTypesForUser(user: SessionUserInfo): DocumentTypeDb[] | undefined {
   if (user.role === 'admin') return undefined;
-  return DOCUMENT_TYPES.filter((t) => hasDepartmentPermission(user, docTypeToDeptPerm(t)));
+  return DOCUMENT_TYPES.filter(
+    (t) => t !== 'custody' && hasDepartmentPermission(user, docTypeToDeptPerm(t)),
+  );
 }
 
 export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoutesDeps): void {
@@ -203,6 +207,32 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
   );
 
   app.get(
+    '/documents/reference-hints',
+    {
+      preHandler: guards.requireAuth,
+      schema: {
+        querystring: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            q: { type: 'string', maxLength: 200 },
+            excludeId: { type: 'string', maxLength: 64 },
+          },
+        },
+      },
+    },
+    async (request) => {
+      assertPermission(request.authUser!, 'view');
+      const access = resolveDocumentAccessScope(request.authUser!);
+      const query = request.query as { q?: string; excludeId?: string };
+      const q = (query.q ?? '').trim();
+      if (!q) return { hints: [], exactNormalizedMatch: null };
+      const excludeId = query.excludeId && isUuid(query.excludeId) ? query.excludeId : undefined;
+      return findReferenceHints(pool, q, access, excludeId);
+    },
+  );
+
+  app.get(
     '/documents/:id',
     { preHandler: guards.requireAuth, schema: { params: ID_PARAMS_SCHEMA } },
     async (request) => {
@@ -250,6 +280,9 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
         type: DocumentTypeDb;
       };
       const access = resolveDocumentAccessScope(request.authUser!);
+      if (body.type === 'custody') {
+        throw ApiError.badRequest('custody_disabled', 'نوع المعاملة "العُهدة" غير مفعّل حالياً.');
+      }
       assertDepartmentPermission(request.authUser!, docTypeToDeptPerm(body.type));
       const deliveredTo = body.deliveredTo?.trim() || null;
       if (deliveredTo) {
@@ -266,21 +299,29 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
       }
       const reference = body.reference?.trim() || null;
       const title = body.title?.trim() || null;
+      const notes = (body.notes ?? '').trim();
       const sequenceNumber = normalizeSequenceNumber(body.sequenceNumber);
       const isOtherGroup =
         body.type === 'other' ||
         body.type === 'minutes' ||
         body.type === 'proposal' ||
         body.type === 'report' ||
-        body.type === 'other_attachments' ||
-        body.type === 'custody';
-      if (!isOtherGroup) {
+        body.type === 'other_attachments';
+      if (access.isAdmin) {
+        // المدير يتمتع بصلاحية كاملة دون تقييد؛ يظل عنوان الموضوع فقط مطلوباً لضمان قابلية التعريف في القاعدة.
+        if (!title) {
+          throw ApiError.badRequest('missing_title', 'عنوان الموضوع مطلوب.');
+        }
+      } else if (!isOtherGroup) {
         if (!reference || !title) {
           throw ApiError.badRequest('missing_fields', 'الرقم الاشاري وموضوع الرسالة مطلوبان.');
         }
       } else {
         if (!title) {
           throw ApiError.badRequest('missing_title', 'عنوان الموضوع مطلوب.');
+        }
+        if (!notes) {
+          throw ApiError.badRequest('missing_notes', 'الملاحظات مطلوبة لهذه المعاملة.');
         }
       }
       if (sequenceNumber && sequenceNumber.length > SEQUENCE_NUMBER_MAX_LENGTH) {
@@ -418,6 +459,9 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
       if (body.departmentId !== undefined) patch.departmentId = body.departmentId;
       if (body.notes !== undefined) patch.notes = body.notes.trim();
       const targetType = patch.type ?? existing.type;
+      if (patch.type === 'custody') {
+        throw ApiError.badRequest('custody_disabled', 'نوع المعاملة "العُهدة" غير مفعّل حالياً.');
+      }
       assertDepartmentPermission(request.authUser!, docTypeToDeptPerm(existing.type));
       assertDepartmentPermission(request.authUser!, docTypeToDeptPerm(targetType));
       const isOtherGroup =
@@ -425,13 +469,17 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
         targetType === 'minutes' ||
         targetType === 'proposal' ||
         targetType === 'report' ||
-        targetType === 'other_attachments' ||
-        targetType === 'custody';
+        targetType === 'other_attachments';
       if (patch.title !== undefined && !patch.title) {
         throw ApiError.badRequest('invalid_title', 'موضوع الرسالة مطلوب.');
       }
-      if (!isOtherGroup && patch.reference !== undefined && !patch.reference) {
-        throw ApiError.badRequest('invalid_reference', 'الرقم الاشاري مطلوب.');
+      if (!access.isAdmin) {
+        if (!isOtherGroup && patch.reference !== undefined && !patch.reference) {
+          throw ApiError.badRequest('invalid_reference', 'الرقم الاشاري مطلوب.');
+        }
+        if (isOtherGroup && patch.notes !== undefined && !patch.notes) {
+          throw ApiError.badRequest('missing_notes', 'الملاحظات مطلوبة لهذه المعاملة.');
+        }
       }
 
       const userId = request.authUser!.id;

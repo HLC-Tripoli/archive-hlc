@@ -770,3 +770,75 @@ export async function batchPurgeDocuments(
   }
   return { purgedCount: count };
 }
+
+export interface ReferenceHint {
+  id: string;
+  reference: string;
+  title: string | null;
+  type: DocumentTypeDb;
+  date: string;
+  exactNormalized: boolean;
+}
+
+/** تطبيع الرقم الإشاري للمقارنة المرنّة (تجاهل الفواصل والنقاط والشرطات والفراغات). */
+export function normalizeReferenceKey(value: string): string {
+  return value.toLowerCase().replace(/[./\s_-]+/g, '');
+}
+
+/**
+ * إرجاع اقتراحات للرقم الإشاري أثناء الكتابة مع إبراز التطابقات المطبّعة المتشابهة
+ * باستخدام فهرس pg_trgm وفهرس التطبيع (documents_reference_norm_idx).
+ */
+export async function findReferenceHints(
+  db: Queryable,
+  query: string,
+  access: DocumentAccessScope,
+  excludeId?: string,
+): Promise<{ hints: ReferenceHint[]; exactNormalizedMatch: ReferenceHint | null }> {
+  const trimmed = query.trim();
+  if (!trimmed) return { hints: [], exactNormalizedMatch: null };
+
+  const normKey = normalizeReferenceKey(trimmed);
+  const pattern = containsPattern(trimmed);
+  const normPattern = normKey.length >= 2 ? containsPattern(normKey) : null;
+
+  const { rows } = await db.query<{
+    id: string;
+    reference: string;
+    title: string | null;
+    doc_type: DocumentTypeDb;
+    transaction_date: string;
+    exact_normalized: boolean;
+  }>(
+    `SELECT doc.id,
+            doc.reference,
+            doc.title,
+            doc.doc_type,
+            to_char(doc.transaction_date, 'YYYY-MM-DD') AS transaction_date,
+            ($2 <> '' AND regexp_replace(lower(doc.reference), '[./\\s_-]+', '', 'g') = $2) AS exact_normalized
+       FROM documents doc
+      WHERE doc.deleted_at IS NULL
+        AND doc.reference IS NOT NULL
+        AND ($4::boolean OR doc.department_id = $5)
+        AND ($6::uuid IS NULL OR doc.id <> $6)
+        AND (
+          lower(doc.reference) ILIKE $1 ESCAPE '\\'
+          OR ($3::text IS NOT NULL AND regexp_replace(lower(doc.reference), '[./\\s_-]+', '', 'g') ILIKE $3 ESCAPE '\\')
+        )
+      ORDER BY exact_normalized DESC, doc.transaction_date DESC, doc.created_at DESC
+      LIMIT 8`,
+    [pattern, normKey, normPattern, access.isAdmin, access.departmentId, excludeId ?? null],
+  );
+
+  const hints: ReferenceHint[] = rows.map((row) => ({
+    id: row.id,
+    reference: row.reference,
+    title: row.title,
+    type: row.doc_type,
+    date: row.transaction_date,
+    exactNormalized: Boolean(row.exact_normalized),
+  }));
+
+  const exactNormalizedMatch = hints.find((h) => h.exactNormalized) ?? null;
+  return { hints, exactNormalizedMatch };
+}

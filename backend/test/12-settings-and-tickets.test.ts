@@ -42,8 +42,8 @@ test('GET /version returns current application version and header', async () => 
   const res = await apiRequest(context.app, employeeClient, 'GET', '/version');
   assert.equal(res.statusCode, 200);
   const body = res.json() as { version: string };
-  assert.equal(body.version, '1.0.67');
-  assert.equal(res.headers['x-app-version'], '1.0.67');
+  assert.equal(body.version, '1.0.68');
+  assert.equal(res.headers['x-app-version'], '1.0.68');
 });
 
 test('GET /settings returns default uploadMaxMb', async () => {
@@ -350,12 +350,14 @@ test('Department permissions, incoming deliveredTo field, and /stats/breakdown e
   assert.equal(deptsRes.statusCode, 200);
   const deptId = (deptsRes.json() as { items: Array<{ id: string }> }).items[0]!.id;
 
-  // Initially employee cannot set custody or deliveredTo
-  const custodyDenied = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
-    payload: { type: 'custody', title: 'عهدة بدون صلاحية' },
+  // Custody is disabled system-wide and cannot be created
+  const custodyDisabled = await apiRequest(context.app, adminClient, 'POST', '/documents', {
+    payload: { type: 'custody', title: 'عهدة معطلة' },
   });
-  assert.equal(custodyDenied.statusCode, 403);
+  assert.equal(custodyDisabled.statusCode, 400);
+  assert.equal((custodyDisabled.json() as { error: { code: string } }).error.code, 'custody_disabled');
 
+  // Employee cannot set deliveredTo without delivered_to permission
   const deliveredDenied = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
     payload: {
       type: 'incoming',
@@ -367,11 +369,16 @@ test('Department permissions, incoming deliveredTo field, and /stats/breakdown e
   });
   assert.equal(deliveredDenied.statusCode, 403);
 
-  // Admin enables custody and delivered_to on employee's department, and disables outgoing
+  // Admin disables outgoing & report on employee's department, enables delivered_to
   const permPatch = await apiRequest(context.app, adminClient, 'PATCH', `/departments/${deptId}`, {
-    payload: { permissions: ['incoming', 'other', 'custody', 'delivered_to'] },
+    payload: { permissions: ['incoming', 'other', 'delivered_to'] },
   });
   assert.equal(permPatch.statusCode, 200);
+
+  const reportDenied = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
+    payload: { type: 'report', title: 'تقرير غير مسموح', notes: 'ملاحظات' },
+  });
+  assert.equal(reportDenied.statusCode, 403);
 
   const outgoingDenied = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
     payload: {
@@ -383,12 +390,33 @@ test('Department permissions, incoming deliveredTo field, and /stats/breakdown e
   });
   assert.equal(outgoingDenied.statusCode, 403);
 
-  // Now custody and deliveredTo succeed
-  const custodyOk = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
-    payload: { type: 'custody', title: 'جهاز حاسوب محمول' },
+  // Admin re-enables report and employee creates report with required notes
+  await apiRequest(context.app, adminClient, 'PATCH', `/departments/${deptId}`, {
+    payload: { permissions: ['incoming', 'other', 'report', 'delivered_to'] },
   });
-  assert.equal(custodyOk.statusCode, 201);
+  const missingNotes = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
+    payload: { type: 'report', title: 'تقرير بدون ملاحظات' },
+  });
+  assert.equal(missingNotes.statusCode, 400);
+  assert.equal((missingNotes.json() as { error: { code: string } }).error.code, 'missing_notes');
 
+  const reportOk = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
+    payload: { type: 'report', title: 'تقرير شهري معتمد', notes: 'تفاصيل التقرير الشهري' },
+  });
+  assert.equal(reportOk.statusCode, 201);
+
+  // Admin can create incoming without reference and report without notes (unrestricted)
+  const adminUnrestrictedIn = await apiRequest(context.app, adminClient, 'POST', '/documents', {
+    payload: { type: 'incoming', title: 'وارد من المدير بدون رقم إشاري', departmentId: deptId },
+  });
+  assert.equal(adminUnrestrictedIn.statusCode, 201);
+
+  const adminUnrestrictedReport = await apiRequest(context.app, adminClient, 'POST', '/documents', {
+    payload: { type: 'report', title: 'تقرير من المدير بدون ملاحظات', departmentId: deptId },
+  });
+  assert.equal(adminUnrestrictedReport.statusCode, 201);
+
+  // Now deliveredTo succeeds
   const deliveredOk = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
     payload: {
       type: 'incoming',
@@ -462,4 +490,52 @@ test('GET /audit enriches documentReference, documentTitle, and departmentName f
   assert.ok(docAudit);
   assert.equal(docAudit.documentReference, 'AUDIT-REF-1');
   assert.equal(docAudit.documentTitle, 'Audit Readable Title');
+});
+
+test('GET /documents/reference-hints finds partial matches and separator-normalized duplicates', async () => {
+  const deptsRes = await apiRequest(context.app, employeeClient, 'GET', '/departments');
+  const deptId = (deptsRes.json() as { items: Array<{ id: string }> }).items[0]!.id;
+
+  const created = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
+    payload: {
+      type: 'incoming',
+      reference: '0026/011/014',
+      title: 'شحن رصيد للهواتف',
+      date: '2026-11-11',
+      departmentId: deptId,
+    },
+  });
+  assert.equal(created.statusCode, 201);
+  const createdId = (created.json() as { document: { id: string } }).document.id;
+
+  // Partial query finds the existing reference
+  const partialRes = await apiRequest(context.app, employeeClient, 'GET', '/documents/reference-hints?q=0026');
+  assert.equal(partialRes.statusCode, 200);
+  const partialBody = partialRes.json() as {
+    hints: Array<{ id: string; reference: string; exactNormalized: boolean }>;
+    exactNormalizedMatch: { id: string; reference: string } | null;
+  };
+  assert.ok(partialBody.hints.some((h) => h.reference === '0026/011/014'));
+  assert.equal(partialBody.exactNormalizedMatch, null);
+
+  // Variant separators (dots/dashes instead of slashes) match normalized index
+  const variantRes = await apiRequest(context.app, employeeClient, 'GET', '/documents/reference-hints?q=0026.011.014');
+  assert.equal(variantRes.statusCode, 200);
+  const variantBody = variantRes.json() as {
+    hints: Array<{ id: string; reference: string; exactNormalized: boolean }>;
+    exactNormalizedMatch: { id: string; reference: string } | null;
+  };
+  assert.ok(variantBody.exactNormalizedMatch);
+  assert.equal(variantBody.exactNormalizedMatch.reference, '0026/011/014');
+
+  // Exclude self when editing
+  const excludeSelfRes = await apiRequest(
+    context.app,
+    employeeClient,
+    'GET',
+    `/documents/reference-hints?q=0026.011.014&excludeId=${createdId}`,
+  );
+  assert.equal(excludeSelfRes.statusCode, 200);
+  const excludeBody = excludeSelfRes.json() as { exactNormalizedMatch: unknown };
+  assert.equal(excludeBody.exactNormalizedMatch, null);
 });

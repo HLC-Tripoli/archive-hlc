@@ -52,7 +52,6 @@
     if (type === "minutes") return _t("type_minutes");
     if (type === "proposal") return _t("type_proposal");
     if (type === "report") return _t("type_report");
-    if (type === "custody") return _t("type_custody");
     return type || _t("none");
   }
 
@@ -138,7 +137,7 @@
   var LEGACY_DOCUMENTS_KEY = "hl_archive_data_v1";
   var LEGACY_DEPARTMENTS_KEY = "hl_archive_departments_v1";
 
-  var CURRENT_APP_VERSION = "1.0.67";
+  var CURRENT_APP_VERSION = "1.0.68";
 
   var notificationPollTimer = null;
   var updateCheckTimer = null;
@@ -164,7 +163,6 @@
       incoming: { page: 1, pageSize: 10, q: "", sort: "date", order: "desc", total: 0 },
       outgoing: { page: 1, pageSize: 10, q: "", sort: "date", order: "desc", total: 0 },
       other: { page: 1, pageSize: 10, q: "", type: "", sort: "date", order: "desc", total: 0 },
-      custody: { page: 1, pageSize: 10, q: "", sort: "date", order: "desc", total: 0 },
       other_attachments: {
         page: 1,
         pageSize: 10,
@@ -269,18 +267,33 @@
     return state.user.departmentPermissions.indexOf(perm) !== -1;
   }
 
-  function canAccessCustody() {
-    return hasDepartmentPermission("custody");
-  }
-
   function hasAnyOtherPermission() {
     return (
       hasDepartmentPermission("other") ||
       hasDepartmentPermission("minutes") ||
       hasDepartmentPermission("proposal") ||
-      hasDepartmentPermission("report") ||
-      hasDepartmentPermission("custody")
+      hasDepartmentPermission("report")
     );
+  }
+
+  function setFieldLabel(node, text) {
+    if (!node) return;
+    if (window.I18N && typeof window.I18N.setLabelText === "function") {
+      window.I18N.setLabelText(node, text);
+      return;
+    }
+    var str = String(text || "");
+    if (str.endsWith(" *")) {
+      node.textContent = "";
+      node.appendChild(document.createTextNode(str.slice(0, -1)));
+      var star = document.createElement("span");
+      star.className = "required-star";
+      star.setAttribute("aria-hidden", "true");
+      star.textContent = "*";
+      node.appendChild(star);
+    } else {
+      node.textContent = str;
+    }
   }
 
   function applySystemBranding() {
@@ -503,11 +516,92 @@
     el(id).classList.remove("show");
   }
 
+  function hideReferenceSuggestions() {
+    var box = el("referenceSuggestions");
+    if (box) {
+      box.hidden = true;
+      box.innerHTML = "";
+    }
+  }
+
+  function hideReferenceWarning() {
+    var warn = el("referenceSimilarityWarning");
+    if (warn) {
+      warn.hidden = true;
+      warn.textContent = "";
+    }
+  }
+
+  var referenceHintSeq = 0;
+  async function lookupReferenceHints(rawValue) {
+    var val = String(rawValue || "").trim();
+    var docType = el("documentType") ? el("documentType").value : state.documentType;
+    var isOtherGroup = docType === "other" || docType === "other_attachments" || docType === "minutes" || docType === "proposal" || docType === "report";
+    if (!val || isOtherGroup) {
+      hideReferenceSuggestions();
+      hideReferenceWarning();
+      return;
+    }
+    var seq = ++referenceHintSeq;
+    try {
+      var data = await api.get("/documents/reference-hints", {
+        q: val,
+        excludeId: state.editingDocumentId || undefined
+      });
+      if (seq !== referenceHintSeq) return;
+      var hints = Array.isArray(data && data.hints) ? data.hints : [];
+      var exact = data && data.exactNormalizedMatch ? data.exactNormalizedMatch : null;
+
+      var warn = el("referenceSimilarityWarning");
+      if (warn) {
+        if (exact) {
+          warn.textContent = _t("ref_similarity_warning", {
+            ref: exact.reference,
+            title: exact.title || "—",
+            date: exact.date ? formatDate(exact.date) : "—"
+          });
+          warn.hidden = false;
+        } else {
+          hideReferenceWarning();
+        }
+      }
+
+      var box = el("referenceSuggestions");
+      if (box) {
+        if (!hints.length) {
+          hideReferenceSuggestions();
+        } else {
+          box.innerHTML =
+            '<div class="ref-suggestions-head">' + escapeHTML(_t("ref_suggestions_header")) + "</div>" +
+            hints.map(function (h) {
+              return (
+                '<div class="ref-suggestion-item' + (h.exactNormalized ? " is-exact-norm" : "") + '">' +
+                '<div class="ref-suggestion-top">' +
+                '<span class="ref-suggestion-code">' + escapeHTML(h.reference) + "</span>" +
+                '<span class="ref-suggestion-meta">' + escapeHTML(getTypeLabel(h.type) + " — " + (h.date ? formatDate(h.date) : "—")) + "</span>" +
+                "</div>" +
+                '<div class="ref-suggestion-title">' + escapeHTML(h.title || "—") + "</div>" +
+                "</div>"
+              );
+            }).join("");
+          box.hidden = false;
+        }
+      }
+    } catch (_) {
+      if (seq === referenceHintSeq) {
+        hideReferenceSuggestions();
+        hideReferenceWarning();
+      }
+    }
+  }
+
   function closeDocumentModal() {
     if (state.uploadingAttachments) {
       toast("انتظر انتهاء رفع المرفقات قبل إغلاق النافذة.", "error");
       return;
     }
+    hideReferenceSuggestions();
+    hideReferenceWarning();
     hideModal("documentModal");
   }
 
@@ -642,11 +736,7 @@
     document.querySelectorAll(".admin-only").forEach(function (node) {
       node.classList.toggle("is-hidden", !admin);
     });
-    var custodyAllowed = canAccessCustody();
-    document.querySelectorAll(".custody-only").forEach(function (node) {
-      node.classList.toggle("is-hidden", !custodyAllowed);
-    });
-    var deptPerms = ["incoming", "outgoing", "other", "minutes", "proposal", "report", "custody"];
+    var deptPerms = ["incoming", "outgoing", "other", "minutes", "proposal", "report"];
     deptPerms.forEach(function (perm) {
       var allowed = hasDepartmentPermission(perm);
       document.querySelectorAll(".dept-perm-" + perm).forEach(function (node) {
@@ -1334,7 +1424,7 @@
     var qVal = (view && typeof view.q === "string") ? view.q : "";
     var pageVal = (view && view.page) || 1;
     var pageSizeVal = (view && view.pageSize) || 10;
-    if (viewName === "incoming" || viewName === "outgoing" || viewName === "custody") {
+    if (viewName === "incoming" || viewName === "outgoing") {
       return {
         q: qVal,
         type: viewName,
@@ -1355,7 +1445,7 @@
       if (view && view.type) {
         otherQuery.type = view.type;
       } else {
-        var allowedOtherTypes = ["other", "minutes", "proposal", "report", "custody"].filter(function (t) {
+        var allowedOtherTypes = ["other", "minutes", "proposal", "report"].filter(function (t) {
           return hasDepartmentPermission(t);
         });
         if (hasDepartmentPermission("other")) {
@@ -1446,7 +1536,6 @@
       if (el("minutesCount")) el("minutesCount").textContent = stats.minutes || 0;
       if (el("proposalCount")) el("proposalCount").textContent = stats.proposal || 0;
       if (el("reportCount")) el("reportCount").textContent = stats.report || 0;
-      if (el("custodyCount")) el("custodyCount").textContent = stats.custody || 0;
       el("totalCount").textContent = stats.activeDocuments;
       el("monthCount").textContent = stats.thisMonth || 0;
     } catch (error) {
@@ -1458,7 +1547,6 @@
         if (el("minutesCount")) el("minutesCount").textContent = "0";
         if (el("proposalCount")) el("proposalCount").textContent = "0";
         if (el("reportCount")) el("reportCount").textContent = "0";
-        if (el("custodyCount")) el("custodyCount").textContent = "0";
         el("totalCount").textContent = "0";
         el("monthCount").textContent = "0";
       }
@@ -1589,34 +1677,20 @@
     return actions.join("");
   }
 
-  function populateDocumentTypeOptions(type, allowAll) {
+  function populateDocumentTypeOptions(type, allowOtherSelector) {
     var select = el("documentType");
     if (!select) return;
     select.innerHTML = "";
-    if (allowAll) {
-      var allTypes = ["incoming", "outgoing", "other", "minutes", "proposal", "report", "custody"];
-      select.innerHTML = allTypes
-        .filter(function (t) { return hasDepartmentPermission(t) || t === type; })
-        .map(function (t) {
-          return '<option value="' + escapeHTML(t) + '">' + escapeHTML(getTypeLabel(t)) + "</option>";
-        })
-        .join("");
-    } else if (type === "incoming") {
-      select.innerHTML = '<option value="incoming">' + escapeHTML(_t("type_incoming")) + '</option>';
-    } else if (type === "outgoing") {
-      select.innerHTML = '<option value="outgoing">' + escapeHTML(_t("type_outgoing")) + '</option>';
-    } else if (type === "other_attachments") {
-      select.innerHTML = '<option value="other_attachments">' + escapeHTML(_t("type_other_attachments")) + '</option>';
-    } else if (type === "custody") {
-      select.innerHTML = '<option value="custody">' + escapeHTML(_t("type_custody")) + '</option>';
-    } else {
-      var otherGroupTypes = ["other", "minutes", "proposal", "report", "custody"];
+    if (allowOtherSelector) {
+      var otherGroupTypes = ["other", "minutes", "proposal", "report"];
       var opts = otherGroupTypes
         .filter(function (t) { return hasDepartmentPermission(t) || t === type; })
         .map(function (t) {
           return '<option value="' + escapeHTML(t) + '">' + escapeHTML(getTypeLabel(t)) + "</option>";
         });
       select.innerHTML = opts.join("");
+    } else {
+      select.innerHTML = '<option value="' + escapeHTML(type) + '">' + escapeHTML(getTypeLabel(type)) + "</option>";
     }
     select.value = type;
   }
@@ -1636,8 +1710,8 @@
     var isMinutes = type === "minutes";
     var isProposal = type === "proposal";
     var isReport = type === "report";
-    var isCustody = type === "custody";
-    var isOtherGroup = isOther || isOtherAttachments || isMinutes || isProposal || isReport || isCustody;
+    var isOtherGroup = isOther || isOtherAttachments || isMinutes || isProposal || isReport;
+    var admin = isAdmin();
 
     if (isEdit) {
       el("formTitle").textContent = _t("edit_doc_title");
@@ -1653,34 +1727,74 @@
       el("formTitle").textContent = _t("create_proposal_title");
     } else if (isReport) {
       el("formTitle").textContent = _t("create_report_title");
-    } else if (isCustody) {
-      el("formTitle").textContent = _t("create_custody_title");
     } else {
       el("formTitle").textContent = _t("create_other_title");
+    }
+
+    // إخفاء حقول المراسلات الرسمية عند اختيار أي نوع من "مراسلات أخرى" والاقتصار على الحقول الـ 4
+    if (el("referenceFieldGroup")) el("referenceFieldGroup").hidden = isOtherGroup;
+    if (el("sequenceNumberFieldGroup")) el("sequenceNumberFieldGroup").hidden = isOtherGroup;
+    if (el("senderFieldGroup")) el("senderFieldGroup").hidden = isOtherGroup;
+    if (el("recipientFieldGroup")) el("recipientFieldGroup").hidden = isOtherGroup;
+    if (isOtherGroup) {
+      hideReferenceSuggestions();
+      hideReferenceWarning();
     }
     updateDeliveredToVisibility(type);
 
     var dateLabel = document.querySelector('label[for="date"]');
     var refLabel = document.querySelector('label[for="reference"]');
     var titleLabel = document.querySelector('label[for="title"]');
+    var notesLabel = document.querySelector('label[for="notes"]');
+    var attachmentsHeading = el("attachmentsHeading");
 
-    if (dateLabel) dateLabel.textContent = _t("doc_date_label");
+    var dateText = _t("doc_date_label");
+    var titleText = _t("doc_title_label");
+    if (isMinutes) {
+      dateText = _t("doc_date_minutes_label");
+      titleText = _t("doc_title_minutes_label");
+    } else if (isProposal) {
+      dateText = _t("doc_date_proposal_label");
+      titleText = _t("doc_title_proposal_label");
+    } else if (isReport) {
+      dateText = _t("doc_date_report_label");
+      titleText = _t("doc_title_report_label");
+    }
+
+    setFieldLabel(dateLabel, dateText);
     el("date").setAttribute("required", "required");
 
-    if (titleLabel) titleLabel.textContent = _t("doc_title_label");
+    setFieldLabel(titleLabel, titleText);
     el("title").setAttribute("required", "required");
     el("title").placeholder = _t("doc_title_placeholder");
 
     if (isOtherGroup) {
-      if (refLabel) refLabel.textContent = _t("doc_ref_label_optional");
+      setFieldLabel(refLabel, _t("doc_ref_label_optional"));
+      el("reference").removeAttribute("required");
+    } else if (admin) {
+      setFieldLabel(refLabel, _t("doc_ref_label_optional"));
       el("reference").removeAttribute("required");
       el("reference").placeholder = _t("doc_ref_placeholder_optional");
     } else {
-      if (refLabel) refLabel.textContent = _t("doc_ref_label");
+      setFieldLabel(refLabel, _t("doc_ref_label"));
       el("reference").setAttribute("required", "required");
       el("reference").placeholder = isOutgoing
         ? (window.I18N && window.I18N.getLanguage() === "en" ? "e.g. 2026/OUT/001" : "مثال: 2026/ص/001")
         : (window.I18N && window.I18N.getLanguage() === "en" ? "e.g. 2026/IN/001" : "مثال: 2026/و/001");
+    }
+
+    // المرفقات إلزامية للمستخدم العادي فقط؛ المدير بلا قيود
+    if (attachmentsHeading) {
+      setFieldLabel(attachmentsHeading, admin ? _t("doc_attachments_label_optional") : _t("doc_attachments_label"));
+    }
+
+    // الملاحظات إلزامية لـ "مراسلات أخرى" للمستخدم العادي فقط؛ المدير بلا قيود
+    if (isOtherGroup && !admin) {
+      setFieldLabel(notesLabel, _t("doc_notes_label_required"));
+      el("notes").setAttribute("required", "required");
+    } else {
+      setFieldLabel(notesLabel, _t("doc_notes_label"));
+      el("notes").removeAttribute("required");
     }
 
     el("sender").placeholder = isOutgoing
@@ -1762,7 +1876,13 @@
     state.uploadingAttachments = false;
     var form = el("documentForm");
     form.reset();
-    populateDocumentTypeOptions(state.documentType, Boolean(allowAll));
+    hideReferenceSuggestions();
+    hideReferenceWarning();
+    var showTypeSelector = !doc && Boolean(allowAll);
+    if (el("documentTypeField")) {
+      el("documentTypeField").hidden = !showTypeSelector;
+    }
+    populateDocumentTypeOptions(state.documentType, showTypeSelector);
     showFormError("documentFormError", "");
     await loadDepartmentsForSelects();
 
@@ -1811,7 +1931,11 @@
     }
     renderPendingAttachments();
     showModal("documentModal");
-    el("reference").focus();
+    if (el("referenceFieldGroup") && !el("referenceFieldGroup").hidden) {
+      el("reference").focus();
+    } else {
+      el("title").focus();
+    }
   }
 
   async function refreshAttachmentList(documentId) {
@@ -2240,41 +2364,47 @@
     var button = el("saveDocumentButton");
     showFormError("documentFormError", "");
     var docType = el("documentType") ? el("documentType").value : state.documentType;
+    var admin = isAdmin();
     var isOtherGroup =
       docType === "other" ||
       docType === "other_attachments" ||
       docType === "minutes" ||
       docType === "proposal" ||
-      docType === "report" ||
-      docType === "custody";
+      docType === "report";
     var dateVal = el("date").value.trim();
     if (!dateVal) {
-      if (isOtherGroup) {
-        dateVal = formatDate(todayString());
-      } else {
-        showFormError(
-          "documentFormError",
-          "تاريخ الرسالة غير صالح. يرجى إدخال التاريخ بالصيغة: يوم/شهر/سنة (مثال: 20/10/2026)."
-        );
-        el("date").focus();
-        return;
-      }
+      showFormError(
+        "documentFormError",
+        "تاريخ الرسالة غير صالح. يرجى إدخال التاريخ بالصيغة: يوم/شهر/سنة (مثال: 20/10/2026)."
+      );
+      el("date").focus();
+      return;
     }
-    var refVal = el("reference").value.trim();
+    var refVal = isOtherGroup ? "" : el("reference").value.trim();
     var titleVal = el("title").value.trim();
-    if (!isOtherGroup && (!refVal || !titleVal)) {
+    var notesVal = el("notes").value.trim();
+    if (!titleVal) {
+      showFormError("documentFormError", "عنوان الموضوع مطلوب.");
+      el("title").focus();
+      return;
+    }
+    if (!admin && !isOtherGroup && !refVal) {
       showFormError(
         "documentFormError",
         "الرقم الإشاري وموضوع الرسالة حقول مطلوبة."
       );
-      if (!refVal) el("reference").focus();
-      else el("title").focus();
+      el("reference").focus();
+      return;
+    }
+    if (!admin && isOtherGroup && !notesVal) {
+      showFormError("documentFormError", _t("missing_notes_error"));
+      el("notes").focus();
       return;
     }
     var createMode = !state.editingDocumentId;
-    var canAttachUpload = isAdmin() || hasPermission("attach_upload");
+    var canAttachUpload = admin || hasPermission("attach_upload");
     var totalAttachments = (createMode ? 0 : (state.existingFilesCount || 0)) + state.pendingFiles.length;
-    if (totalAttachments === 0) {
+    if (!admin && totalAttachments === 0) {
       var attachMsg = !canAttachUpload && createMode
         ? _t("attachment_upload_permission_required")
         : _t("attachment_required_error");
@@ -2289,14 +2419,21 @@
       return;
     }
     var payload = {
-      reference: refVal || null,
-      sequenceNumber: el("sequenceNumber").value.trim() || null,
-      title: titleVal || null,
+      title: titleVal,
       date: dateVal,
-      sender: el("sender").value.trim(),
-      recipient: el("recipient").value.trim(),
-      notes: el("notes").value.trim()
+      notes: notesVal
     };
+    if (!isOtherGroup) {
+      payload.reference = refVal || null;
+      payload.sequenceNumber = el("sequenceNumber").value.trim() || null;
+      payload.sender = el("sender").value.trim();
+      payload.recipient = el("recipient").value.trim();
+    } else if (createMode) {
+      payload.reference = null;
+      payload.sequenceNumber = null;
+      payload.sender = "";
+      payload.recipient = "";
+    }
     if (docType === "incoming" && hasDepartmentPermission("delivered_to") && el("deliveredTo")) {
       payload.deliveredTo = el("deliveredTo").value.trim() || null;
     }
@@ -2795,16 +2932,40 @@
           [_t("col_modified_by") || "آخر تعديل بواسطة", doc.updatedByName || doc.createdByName || "—"]
         ];
       } else {
-        fields = [
-          [_t("field_ref"), doc.reference || "—"],
-          [_t("field_seq"), doc.sequenceNumber || "—"],
-          [_t("field_subject"), doc.title || "—"],
-          [_t("field_type"), getTypeLabel(doc.type)],
-          [_t("field_date"), doc.date ? formatDate(doc.date) : "—"],
-          [_t("field_dept"), doc.department ? doc.department.name : _t("unspecified")],
-          [_t("field_sender"), doc.sender || "—"],
-          [_t("field_recipient"), doc.recipient || "—"]
-        ];
+        var isOtherSimple =
+          doc.type === "other" ||
+          doc.type === "minutes" ||
+          doc.type === "proposal" ||
+          doc.type === "report";
+        var subjectFieldLabel = _t("field_subject");
+        var dateFieldLabel = _t("field_date");
+        if (doc.type === "minutes") {
+          subjectFieldLabel = _t("doc_title_minutes_label").replace(/\s*\*$/, "");
+          dateFieldLabel = _t("doc_date_minutes_label").replace(/\s*\*$/, "");
+        } else if (doc.type === "proposal") {
+          subjectFieldLabel = _t("doc_title_proposal_label").replace(/\s*\*$/, "");
+          dateFieldLabel = _t("doc_date_proposal_label").replace(/\s*\*$/, "");
+        } else if (doc.type === "report") {
+          subjectFieldLabel = _t("doc_title_report_label").replace(/\s*\*$/, "");
+          dateFieldLabel = _t("doc_date_report_label").replace(/\s*\*$/, "");
+        }
+        fields = [];
+        if (!isOtherSimple || doc.reference) {
+          fields.push([_t("field_ref"), doc.reference || "—"]);
+        }
+        if (!isOtherSimple || doc.sequenceNumber) {
+          fields.push([_t("field_seq"), doc.sequenceNumber || "—"]);
+        }
+        fields.push([subjectFieldLabel, doc.title || "—"]);
+        fields.push([_t("field_type"), getTypeLabel(doc.type)]);
+        fields.push([dateFieldLabel, doc.date ? formatDate(doc.date) : "—"]);
+        fields.push([_t("field_dept"), doc.department ? doc.department.name : _t("unspecified")]);
+        if (!isOtherSimple || doc.sender) {
+          fields.push([_t("field_sender"), doc.sender || "—"]);
+        }
+        if (!isOtherSimple || doc.recipient) {
+          fields.push([_t("field_recipient"), doc.recipient || "—"]);
+        }
         if (doc.type === "incoming" && (doc.deliveredTo || hasDepartmentPermission("delivered_to"))) {
           fields.push([_t("field_delivered_to") || "سلمت إلى", doc.deliveredTo || "—"]);
         }
@@ -2994,7 +3155,7 @@
   function refreshDocumentsAndStats() {
     loadDashboardStats();
     var page = state.currentPage;
-    if (page === "dashboard" || page === "incoming" || page === "outgoing" || page === "other" || page === "custody" || page === "other_attachments" || page === "archive") {
+    if (page === "dashboard" || page === "incoming" || page === "outgoing" || page === "other" || page === "other_attachments" || page === "archive") {
       loadDocumentsView(page);
     }
   }
@@ -5076,7 +5237,10 @@
     });
     if (el("addOtherButton")) {
       el("addOtherButton").addEventListener("click", function () {
-        openDocumentForm("create", null, "other");
+        var allowedOther = ["other", "minutes", "proposal", "report"].filter(function (t) {
+          return hasDepartmentPermission(t);
+        });
+        openDocumentForm("create", null, allowedOther[0] || "other", true);
       });
     }
     if (el("editAttachmentForm")) {
@@ -5159,6 +5323,22 @@
       });
     }
 
+    if (el("reference")) {
+      el("reference").addEventListener(
+        "input",
+        debounce(function () {
+          lookupReferenceHints(el("reference").value);
+        }, 220)
+      );
+      el("reference").addEventListener("focus", function () {
+        if (el("reference").value.trim()) lookupReferenceHints(el("reference").value);
+      });
+    }
+    if (el("referenceSuggestions")) {
+      el("referenceSuggestions").addEventListener("click", function () {
+        hideReferenceSuggestions();
+      });
+    }
     if (el("senderEditButton")) {
       el("senderEditButton").addEventListener("click", handleSenderUnlock);
     }
@@ -5373,7 +5553,6 @@
       ["incomingSearch", "incoming"],
       ["outgoingSearch", "outgoing"],
       ["otherSearch", "other"],
-      ["custodySearch", "custody"],
       ["other_attachmentsSearch", "other_attachments"],
       ["otherAttachmentsSearch", "other_attachments"],
       ["archiveSearch", "archive"],
@@ -5429,8 +5608,7 @@
     [
       ["incomingSortFilter", "incoming"],
       ["outgoingSortFilter", "outgoing"],
-      ["otherSortFilter", "other"],
-      ["custodySortFilter", "custody"]
+      ["otherSortFilter", "other"]
     ].forEach(function (binding) {
       var sortSelect = el(binding[0]);
       if (!sortSelect) return;
