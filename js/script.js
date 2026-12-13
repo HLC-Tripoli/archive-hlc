@@ -137,7 +137,7 @@
   var LEGACY_DOCUMENTS_KEY = "hl_archive_data_v1";
   var LEGACY_DEPARTMENTS_KEY = "hl_archive_departments_v1";
 
-  var CURRENT_APP_VERSION = "1.0.70";
+  var CURRENT_APP_VERSION = "1.0.71";
 
   var notificationPollTimer = null;
   var updateCheckTimer = null;
@@ -1566,7 +1566,7 @@
       "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
     ];
     if (monthNum >= 1 && monthNum <= 12) {
-      return isEn ? enMonths[monthNum - 1] : arMonths[monthNum - 1];
+      return (isEn ? enMonths[monthNum - 1] : arMonths[monthNum - 1]) + " (" + monthNum + ")";
     }
     return monthStr;
   }
