@@ -91,6 +91,7 @@ const LIST_QUERY_SCHEMA = {
     dateFrom: { type: 'string', maxLength: 10 },
     dateTo: { type: 'string', maxLength: 10 },
     includeDeleted: { type: 'boolean', default: false },
+    deletedOnly: { type: 'boolean', default: false },
     sort: {
       type: 'string',
       enum: ['date', 'createdAt', 'updatedAt', 'reference', 'sequenceNumber', 'title'],
@@ -116,6 +117,7 @@ interface DocumentListQuery {
   dateFrom?: string;
   dateTo?: string;
   includeDeleted: boolean;
+  deletedOnly: boolean;
   sort: 'date' | 'createdAt' | 'updatedAt' | 'reference' | 'sequenceNumber' | 'title';
   order: 'asc' | 'desc';
   page: number;
@@ -167,6 +169,7 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
         throw ApiError.badRequest('invalid_department', 'معرّف الإدارة غير صالح.');
       }
       const includeDeleted = access.isAdmin ? query.includeDeleted : false;
+      const deletedOnly = access.isAdmin ? query.deletedOnly : false;
 
       if (query.type) {
         assertDepartmentPermission(request.authUser!, docTypeToDeptPerm(query.type));
@@ -195,6 +198,7 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
           dateFrom: query.dateFrom,
           dateTo: query.dateTo,
           includeDeleted,
+          deletedOnly,
           sort: query.sort,
           order: query.order,
           page: query.page,

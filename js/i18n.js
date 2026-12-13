@@ -143,7 +143,7 @@
       sort_seq_asc: "رقم التسلسل (تصاعدي)",
       sort_seq_desc: "رقم التسلسل (تنازلي)",
       sort_title_asc: "موضوع الرسالة",
-      show_deleted: "إظهار المحذوفة",
+      show_deleted: "المحذوفة فقط",
 
       // Document table headers
       col_ref: "الرقم الإشاري",
@@ -341,8 +341,7 @@
       // Audit page
       audit_title: "سجل التدقيق",
       audit_desc: "تتبّع عمليات الدخول وإدارة المعاملات والمستخدمين والإدارات والأقسام.",
-      audit_action_placeholder: "نوع العملية (مثال: document.created)",
-      audit_entity_placeholder: "نوع الكيان (مثال: document)",
+      audit_action_placeholder: "ابحث في سجل التدقيق (المستخدم، العملية، الرقم الإشاري، الموضوع، الملف، IP)...",
       col_audit_time: "التاريخ والوقت",
       col_audit_user: "القائم بالعملية",
       col_audit_action: "ما تم فعله (العملية والتفاصيل)",
@@ -777,7 +776,7 @@
       sort_seq_asc: "Sequence Number (Ascending)",
       sort_seq_desc: "Sequence Number (Descending)",
       sort_title_asc: "Subject",
-      show_deleted: "Show Deleted",
+      show_deleted: "Deleted Only",
 
       // Document table headers
       col_ref: "Reference No.",
@@ -975,8 +974,7 @@
       // Audit page
       audit_title: "Audit Log",
       audit_desc: "Track login sessions, document changes, and system operations.",
-      audit_action_placeholder: "Operation type (e.g. document.created)",
-      audit_entity_placeholder: "Entity type (e.g. document)",
+      audit_action_placeholder: "Search audit log (user, action, reference, subject, file, IP)...",
       col_audit_time: "Timestamp",
       col_audit_user: "User",
       col_audit_action: "Action",

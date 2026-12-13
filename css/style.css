@@ -3704,11 +3704,23 @@ input.input-locked {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 10px;
+  width: 100%;
+  padding: 9px 12px;
   border-radius: 8px;
   background: var(--surface-alt);
   border: 1px solid var(--border);
+  font-family: inherit;
   font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.2s, background-color 0.2s, transform 0.15s;
+}
+.stats-month-chip:hover,
+.stats-month-chip:focus-visible {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  transform: translateY(-1px);
+  outline: none;
 }
 .stats-month-chip strong {
   color: var(--accent-text);

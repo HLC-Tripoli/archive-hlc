@@ -137,7 +137,7 @@
   var LEGACY_DOCUMENTS_KEY = "hl_archive_data_v1";
   var LEGACY_DEPARTMENTS_KEY = "hl_archive_departments_v1";
 
-  var CURRENT_APP_VERSION = "1.0.69";
+  var CURRENT_APP_VERSION = "1.0.70";
 
   var notificationPollTimer = null;
   var updateCheckTimer = null;
@@ -188,7 +188,7 @@
         total: 0
       },
       users: { page: 1, pageSize: 10, q: "", role: "", isActive: "", total: 0 },
-      audit: { page: 1, pageSize: 20, action: "", entityType: "", dateFrom: "", dateTo: "", total: 0 }
+      audit: { page: 1, pageSize: 20, q: "", dateFrom: "", dateTo: "", total: 0 }
     };
   }
 
@@ -1488,7 +1488,7 @@
       dateTo: (view && view.dateTo) || undefined,
       sort: (view && view.sort) || "createdAt",
       order: (view && view.order) || "desc",
-      includeDeleted: isAdmin() && view && view.includeDeleted ? true : undefined,
+      deletedOnly: isAdmin() && view && view.includeDeleted ? true : undefined,
       page: pageVal,
       pageSize: pageSizeVal
     };
@@ -1595,10 +1595,10 @@
           var monthsHtml = (yr.months || [])
             .map(function (m) {
               return (
-                '<div class="stats-month-chip">' +
+                '<button type="button" class="stats-month-chip" data-breakdown-month="' + escapeHTML(m.month) + '">' +
                 "<span>" + escapeHTML(formatBreakdownMonthName(m.month)) + "</span>" +
                 "<strong>" + escapeHTML(String(m.count)) + "</strong>" +
-                "</div>"
+                "</button>"
               );
             })
             .join("");
@@ -3571,8 +3571,7 @@
     renderLoading(table, "جارٍ تحميل السجل…");
     try {
       var data = await api.get("/audit", {
-        action: (view && view.action) || undefined,
-        entityType: (view && view.entityType) || undefined,
+        q: (view && view.q) || undefined,
         dateFrom: (view && view.dateFrom) || undefined,
         dateTo: (view && view.dateTo) || undefined,
         page: (view && view.page) || 1,
@@ -5196,8 +5195,42 @@
         hideModal("statsBreakdownModal");
       });
     }
-    if (el("goToArchiveFromStatsBtn")) {
-      el("goToArchiveFromStatsBtn").addEventListener("click", function () {
+    if (el("statsBreakdownBody")) {
+      el("statsBreakdownBody").addEventListener("click", function (event) {
+        var chip = event.target.closest("[data-breakdown-month]");
+        if (!chip) return;
+        var monthStr = chip.dataset.breakdownMonth || "";
+        var parts = monthStr.split("-");
+        var year = parseInt(parts[0], 10);
+        var month = parseInt(parts[1], 10);
+        if (!year || !month) return;
+        var mm = String(month).padStart(2, "0");
+        var lastDay = new Date(year, month, 0).getDate();
+        var dateFrom = year + "-" + mm + "-01";
+        var dateTo = year + "-" + mm + "-" + String(lastDay).padStart(2, "0");
+
+        if (el("archiveSearch")) el("archiveSearch").value = "";
+        if (el("typeFilter")) el("typeFilter").value = "";
+        if (el("departmentFilter")) el("departmentFilter").value = "";
+        if (el("includeDeletedFilter")) el("includeDeletedFilter").checked = false;
+        if (el("emptyTrashButton")) el("emptyTrashButton").classList.add("is-hidden");
+        if (el("sortFilter")) el("sortFilter").value = "date:desc";
+        if (el("dateFromFilter")) el("dateFromFilter").value = dateFrom;
+        if (el("dateToFilter")) el("dateToFilter").value = dateTo;
+        if (state.selectedDocIds) state.selectedDocIds.clear();
+        updateBatchActionBar();
+
+        var view = getView("archive");
+        view.page = 1;
+        view.q = "";
+        view.type = "";
+        view.departmentId = "";
+        view.includeDeleted = false;
+        view.sort = "date";
+        view.order = "desc";
+        view.dateFrom = dateFrom;
+        view.dateTo = dateTo;
+
         hideModal("statsBreakdownModal");
         showPage("archive");
       });
@@ -5838,8 +5871,7 @@
     }
 
     var auditInputs = [
-      ["auditActionFilter", "action"],
-      ["auditEntityFilter", "entityType"],
+      ["auditActionFilter", "q"],
       ["auditDateFrom", "dateFrom"],
       ["auditDateTo", "dateTo"]
     ];
@@ -5852,7 +5884,7 @@
         view.page = 1;
         loadAudit();
       };
-      if (binding[1] === "action" || binding[1] === "entityType") {
+      if (binding[1] === "q") {
         auditEl.addEventListener("input", debounce(handler, 300));
       } else {
         auditEl.addEventListener("change", handler);

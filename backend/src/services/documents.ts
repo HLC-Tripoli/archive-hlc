@@ -88,6 +88,7 @@ export interface DocumentListFilters {
   dateFrom?: string;
   dateTo?: string;
   includeDeleted: boolean;
+  deletedOnly?: boolean;
   sort: 'date' | 'createdAt' | 'updatedAt' | 'reference' | 'sequenceNumber' | 'title';
   order: 'asc' | 'desc';
   page: number;
@@ -212,6 +213,8 @@ export async function listDocuments(
   if (!access.isAdmin) {
     conditions.push('doc.deleted_at IS NULL');
     conditions.push(`doc.department_id = ${addParam(access.departmentId)}`);
+  } else if (filters.deletedOnly) {
+    conditions.push('doc.deleted_at IS NOT NULL');
   } else if (!filters.includeDeleted) {
     conditions.push('doc.deleted_at IS NULL');
   }

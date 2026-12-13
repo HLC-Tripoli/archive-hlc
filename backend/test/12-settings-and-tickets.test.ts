@@ -42,8 +42,8 @@ test('GET /version returns current application version and header', async () => 
   const res = await apiRequest(context.app, employeeClient, 'GET', '/version');
   assert.equal(res.statusCode, 200);
   const body = res.json() as { version: string };
-  assert.equal(body.version, '1.0.69');
-  assert.equal(res.headers['x-app-version'], '1.0.69');
+  assert.equal(body.version, '1.0.70');
+  assert.equal(res.headers['x-app-version'], '1.0.70');
 });
 
 test('GET /settings returns default uploadMaxMb', async () => {
@@ -538,4 +538,56 @@ test('GET /documents/reference-hints finds partial matches and separator-normali
   assert.equal(excludeSelfRes.statusCode, 200);
   const excludeBody = excludeSelfRes.json() as { exactNormalizedMatch: unknown };
   assert.equal(excludeBody.exactNormalizedMatch, null);
+});
+
+test('GET /documents?deletedOnly=true returns only deleted rows, and GET /audit?q searches universally', async () => {
+  const activeRes = await apiRequest(context.app, adminClient, 'POST', '/documents', {
+    payload: { type: 'incoming', reference: 'ACT-ONLY-1', title: 'معاملة نشطة للاختبار' },
+  });
+  assert.equal(activeRes.statusCode, 201);
+  const activeId = (activeRes.json() as { document: { id: string } }).document.id;
+
+  const toDeleteRes = await apiRequest(context.app, adminClient, 'POST', '/documents', {
+    payload: { type: 'incoming', reference: 'DEL-ONLY-1', title: 'معاملة محذوفة للاختبار' },
+  });
+  assert.equal(toDeleteRes.statusCode, 201);
+  const deletedId = (toDeleteRes.json() as { document: { id: string } }).document.id;
+
+  const delRes = await apiRequest(context.app, adminClient, 'DELETE', `/documents/${deletedId}`);
+  assert.equal(delRes.statusCode, 200);
+
+  const deletedOnlyList = await apiRequest(
+    context.app,
+    adminClient,
+    'GET',
+    '/documents?deletedOnly=true&pageSize=50',
+  );
+  assert.equal(deletedOnlyList.statusCode, 200);
+  const deletedBody = deletedOnlyList.json() as {
+    items: Array<{ id: string; deletedAt: string | null }>;
+  };
+  assert.ok(deletedBody.items.some((i) => i.id === deletedId));
+  assert.ok(!deletedBody.items.some((i) => i.id === activeId));
+  assert.ok(deletedBody.items.every((i) => i.deletedAt !== null));
+
+  // Search audit log by reference, Arabic title, and Arabic action label
+  const auditByRef = await apiRequest(
+    context.app,
+    adminClient,
+    'GET',
+    `/audit?q=${encodeURIComponent('DEL-ONLY-1')}`,
+  );
+  assert.equal(auditByRef.statusCode, 200);
+  const byRefItems = (auditByRef.json() as { items: Array<{ documentReference: string | null }> }).items;
+  assert.ok(byRefItems.some((row) => row.documentReference === 'DEL-ONLY-1'));
+
+  const auditByArabicAction = await apiRequest(
+    context.app,
+    adminClient,
+    'GET',
+    `/audit?q=${encodeURIComponent('حذف المعاملة')}`,
+  );
+  assert.equal(auditByArabicAction.statusCode, 200);
+  const byActionItems = (auditByArabicAction.json() as { items: Array<{ action: string }> }).items;
+  assert.ok(byActionItems.some((row) => row.action === 'document.deleted'));
 });
