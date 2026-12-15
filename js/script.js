@@ -137,7 +137,7 @@
   var LEGACY_DOCUMENTS_KEY = "hl_archive_data_v1";
   var LEGACY_DEPARTMENTS_KEY = "hl_archive_departments_v1";
 
-  var CURRENT_APP_VERSION = "1.0.71";
+  var CURRENT_APP_VERSION = "1.0.72";
 
   var notificationPollTimer = null;
   var updateCheckTimer = null;
@@ -1916,6 +1916,7 @@
     if (attachmentHint) attachmentHint.style.display = canAttachUpload ? "" : "none";
     attachmentInput.value = "";
     attachmentInput.disabled = !canAttachUpload;
+    if (el("chooseFilesButton")) el("chooseFilesButton").disabled = !canAttachUpload;
     attachmentsSection.hidden = false;
     if (doc) {
       updateUploadHints();
@@ -2302,6 +2303,7 @@
 
     state.uploadingAttachments = true;
     el("attachmentInput").disabled = true;
+    if (el("chooseFilesButton")) el("chooseFilesButton").disabled = true;
     el("saveDocumentButton").disabled = true;
     var uploadedNames = [];
     var failedNames = [];
@@ -2329,6 +2331,7 @@
     } finally {
       state.uploadingAttachments = false;
       el("attachmentInput").disabled = false;
+      if (el("chooseFilesButton")) el("chooseFilesButton").disabled = false;
       el("saveDocumentButton").disabled = false;
       renderPendingAttachments();
     }
@@ -2413,8 +2416,8 @@
       if (attachSec && attachSec.scrollIntoView) {
         attachSec.scrollIntoView({ behavior: "smooth", block: "center" });
       }
-      if (canAttachUpload && el("attachmentInput")) {
-        el("attachmentInput").focus();
+      if (canAttachUpload && (el("chooseFilesButton") || el("attachmentInput"))) {
+        (el("chooseFilesButton") || el("attachmentInput")).focus();
       }
       return;
     }
@@ -2560,6 +2563,7 @@
 
     state.uploadingAttachments = true;
     if (el("attachmentInput")) el("attachmentInput").disabled = true;
+    if (el("chooseFilesButton")) el("chooseFilesButton").disabled = true;
     var replaceBtn = document.querySelector('#attachmentList [data-file-action="replace"][data-id="' + CSS.escape(String(fileId)) + '"]');
     if (replaceBtn) setBusy(replaceBtn, true, _t("replacing_file"));
     try {
@@ -2577,6 +2581,7 @@
     } finally {
       state.uploadingAttachments = false;
       if (el("attachmentInput")) el("attachmentInput").disabled = !(isAdmin() || hasPermission("attach_upload"));
+      if (el("chooseFilesButton")) el("chooseFilesButton").disabled = !(isAdmin() || hasPermission("attach_upload"));
       if (replaceBtn) setBusy(replaceBtn, false);
     }
   }
@@ -5379,6 +5384,12 @@
     el("documentForm").addEventListener("submit", submitDocumentForm);
     el("closeDocumentModal").addEventListener("click", closeDocumentModal);
     el("cancelDocumentButton").addEventListener("click", closeDocumentModal);
+    if (el("chooseFilesButton")) {
+      el("chooseFilesButton").addEventListener("click", function () {
+        var att = el("attachmentInput");
+        if (att && !att.disabled) att.click();
+      });
+    }
     el("attachmentInput").addEventListener("change", handleAttachmentSelection);
     if (el("replaceFileInput")) {
       el("replaceFileInput").addEventListener("change", handleReplaceFileSelection);
