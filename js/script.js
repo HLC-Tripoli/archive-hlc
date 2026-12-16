@@ -4766,6 +4766,7 @@
     if (!bar) return;
     var count = state.selectedFileTypeExts.size;
     bar.hidden = count === 0;
+    bar.classList.toggle("is-hidden", count === 0);
     if (countEl) {
       countEl.textContent = _t("file_types_selected_count", { count: count });
     }
@@ -6618,7 +6619,11 @@
     var controlsBox = el("scanControlsBox");
     var selectEl = el("scanDeviceSelect");
     var captureBtn = el("scanCapturePageBtn");
-    if (statusEl) statusEl.textContent = _t("scan_checking");
+    if (statusEl) {
+      statusEl.hidden = false;
+      statusEl.className = "alert alert-warning";
+      statusEl.textContent = _t("scan_checking");
+    }
     if (setupBox) setupBox.hidden = true;
     if (controlsBox) controlsBox.hidden = true;
     try {
@@ -6633,12 +6638,18 @@
       var data = await res.json();
       var scanners = Array.isArray(data && data.scanners) ? data.scanners : [];
       if (!scanners.length) {
-        if (statusEl) statusEl.textContent = _t("scan_no_devices");
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.className = "alert alert-warning";
+          statusEl.textContent = _t("scan_no_devices");
+        }
         if (setupBox) setupBox.hidden = false;
         if (controlsBox) controlsBox.hidden = true;
         return;
       }
       if (statusEl) {
+        statusEl.hidden = false;
+        statusEl.className = "alert alert-success";
         statusEl.textContent = _t("scan_ready") + " (" + scanners.length + ")";
       }
       if (selectEl) {
@@ -6652,7 +6663,11 @@
       if (controlsBox) controlsBox.hidden = false;
       if (captureBtn) captureBtn.disabled = false;
     } catch (_) {
-      if (statusEl) statusEl.textContent = _t("scan_not_running");
+      if (statusEl) {
+        statusEl.hidden = false;
+        statusEl.className = "alert alert-warning";
+        statusEl.textContent = _t("scan_not_running");
+      }
       if (setupBox) setupBox.hidden = false;
       if (controlsBox) controlsBox.hidden = true;
     }
