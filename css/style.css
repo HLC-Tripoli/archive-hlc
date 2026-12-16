@@ -3313,6 +3313,10 @@ input.input-locked {
   box-shadow: 0 2px 8px rgba(181, 18, 27, 0.2);
 }
 
+.detail-tab-panel {
+  display: block;
+  text-align: start;
+}
 .detail-tab-panel[hidden] {
   display: none;
 }
@@ -4108,7 +4112,9 @@ input.input-locked {
   flex-direction: column;
   gap: 4px;
   flex: 1;
+  width: 100%;
   min-width: 0;
+  text-align: start;
   cursor: pointer;
 }
 .workflow-node.is-current .workflow-node-main {
