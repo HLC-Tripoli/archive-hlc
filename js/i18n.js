@@ -662,6 +662,10 @@
       scan_connected: "تم الاتصال بخدمة الماسح الضوئي على هذا الجهاز.",
       scan_no_bridge: "خدمة الماسح الضوئي المحلية غير قيد التشغيل على المنفذ 17920.",
       scan_no_scanners: "لم يتم العثور على ماسح ضوئي متصل بنظام Windows.",
+      scan_checking: "جارٍ فحص اتصال الماسح الضوئي على المنفذ 17920…",
+      scan_capturing: "جارٍ المسح الضوئي…",
+      scan_pages_title: "الصفحات الممسوحة ({count})",
+      scan_attached_toast: "تم تجهيز وإرفاق ملف PDF الممسوح ضوئياً.",
       detail_tab_workflow: "الدورة المستندية",
       workflow_parent_label: "ربط بمعاملة سابقة (الدورة المستندية - اختياري)",
       workflow_parent_placeholder: "ابحث بالرقم الإشاري أو الموضوع أو رقم التسلسل للربط...",
@@ -675,7 +679,13 @@
       workflow_dir_next: "لاحقة (بعد هذه المعاملة)",
       workflow_dir_prev: "سابقة (قبل هذه المعاملة)",
       workflow_unlink: "فك الربط",
-      workflow_open_doc: "فتح"
+      workflow_open_doc: "فتح",
+      loading_workflow: "جارٍ تحميل الدورة المستندية…",
+      workflow_note_placeholder: "ملاحظة الربط (اختياري)...",
+      workflow_search_placeholder: "ابحث بالرقم الإشاري أو الموضوع أو رقم التسلسل...",
+      workflow_unlink_confirm: "هل تريد فك ارتباط هذه المعاملة من الدورة المستندية؟",
+      workflow_unlinked_toast: "تم فك ارتباط المعاملة بنجاح.",
+      workflow_linked_toast: "تم ربط المعاملة في الدورة المستندية بنجاح."
     },
 
     en: {
@@ -1334,6 +1344,10 @@
       scan_connected: "Connected to Windows WIA Scanner bridge.",
       scan_no_bridge: "Local Windows scanner bridge is not running on port 17920.",
       scan_no_scanners: "No WIA scanner detected on Windows.",
+      scan_checking: "Checking local scanner bridge on port 17920…",
+      scan_capturing: "Scanning…",
+      scan_pages_title: "Scanned Pages ({count})",
+      scan_attached_toast: "Scanned PDF attached successfully.",
       detail_tab_workflow: "Document Cycle",
       workflow_parent_label: "Link Previous Transaction (Document Cycle - Optional)",
       workflow_parent_placeholder: "Search by reference, subject, or sequence number...",
@@ -1347,7 +1361,13 @@
       workflow_dir_next: "Next (After this entry)",
       workflow_dir_prev: "Previous (Before this entry)",
       workflow_unlink: "Unlink",
-      workflow_open_doc: "Open"
+      workflow_open_doc: "Open",
+      loading_workflow: "Loading document cycle…",
+      workflow_note_placeholder: "Link note (optional)...",
+      workflow_search_placeholder: "Search by reference, subject, or sequence number...",
+      workflow_unlink_confirm: "Remove this link from the document cycle?",
+      workflow_unlinked_toast: "Document link removed.",
+      workflow_linked_toast: "Document linked in cycle."
     }
   };
 

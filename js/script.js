@@ -3337,7 +3337,7 @@
           '<div class="workflow-link-row">' +
           '<select id="workflowLinkDirection">' +
           '<option value="next">' + escapeHTML(_t("workflow_dir_next")) + "</option>" +
-          '<option value="previous">' + escapeHTML(_t("workflow_dir_previous")) + "</option>" +
+          '<option value="previous">' + escapeHTML(_t("workflow_dir_prev")) + "</option>" +
           "</select>" +
           '<input id="workflowExistingRelationNote" type="text" maxlength="200" placeholder="' +
           escapeHTML(_t("workflow_note_placeholder")) +
@@ -3364,7 +3364,7 @@
 
       var chainHtml =
         '<div class="workflow-section">' +
-        '<h4 class="workflow-section-title">' + escapeHTML(_t("workflow_upstream")) + " (" + upstream.length + ")</h4>" +
+        '<h4 class="workflow-section-title">' + escapeHTML(_t("workflow_upstream_title")) + " (" + upstream.length + ")</h4>" +
         (upstream.length
           ? '<div class="workflow-chain">' +
             upstream.map(function (n) { return renderWorkflowNodeCard(n, { canUnlink: canUnlink }); }).join("") +
@@ -3373,12 +3373,12 @@
         "</div>" +
         '<div class="workflow-arrow" aria-hidden="true">↓</div>' +
         '<div class="workflow-section">' +
-        '<h4 class="workflow-section-title">' + escapeHTML(_t("workflow_current")) + "</h4>" +
+        '<h4 class="workflow-section-title">' + escapeHTML(_t("workflow_current_title")) + "</h4>" +
         renderWorkflowNodeCard(currentNode, { isCurrent: true }) +
         "</div>" +
         '<div class="workflow-arrow" aria-hidden="true">↓</div>' +
         '<div class="workflow-section">' +
-        '<h4 class="workflow-section-title">' + escapeHTML(_t("workflow_downstream")) + " (" + downstream.length + ")</h4>" +
+        '<h4 class="workflow-section-title">' + escapeHTML(_t("workflow_downstream_title")) + " (" + downstream.length + ")</h4>" +
         (downstream.length
           ? '<div class="workflow-chain">' +
             downstream.map(function (n) { return renderWorkflowNodeCard(n, { canUnlink: canUnlink }); }).join("") +
@@ -4768,7 +4768,7 @@
     bar.hidden = count === 0;
     bar.classList.toggle("is-hidden", count === 0);
     if (countEl) {
-      countEl.textContent = _t("file_types_selected_count", { count: count });
+      countEl.textContent = String(count);
     }
   }
 
@@ -6641,7 +6641,7 @@
         if (statusEl) {
           statusEl.hidden = false;
           statusEl.className = "alert alert-warning";
-          statusEl.textContent = _t("scan_no_devices");
+          statusEl.textContent = _t("scan_no_scanners");
         }
         if (setupBox) setupBox.hidden = false;
         if (controlsBox) controlsBox.hidden = true;
@@ -6650,7 +6650,7 @@
       if (statusEl) {
         statusEl.hidden = false;
         statusEl.className = "alert alert-success";
-        statusEl.textContent = _t("scan_ready") + " (" + scanners.length + ")";
+        statusEl.textContent = _t("scan_connected") + " (" + scanners.length + ")";
       }
       if (selectEl) {
         selectEl.innerHTML = scanners
@@ -6666,7 +6666,7 @@
       if (statusEl) {
         statusEl.hidden = false;
         statusEl.className = "alert alert-warning";
-        statusEl.textContent = _t("scan_not_running");
+        statusEl.textContent = _t("scan_no_bridge");
       }
       if (setupBox) setupBox.hidden = false;
       if (controlsBox) controlsBox.hidden = true;
