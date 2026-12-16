@@ -219,3 +219,36 @@ export async function resetFileTypesToDefault(pool: Queryable): Promise<FileType
   await refreshFileTypesCache(pool);
   return getAllFileTypes(pool);
 }
+
+export async function batchUpdateFileTypes(
+  pool: Queryable,
+  action: 'enable' | 'disable' | 'delete',
+  extensions: string[],
+): Promise<number> {
+  const cleanExts = Array.from(
+    new Set(
+      extensions
+        .map((e) => e.trim().toLowerCase().replace(/^\.+/, ''))
+        .filter((e) => /^[a-z0-9]{1,15}$/.test(e)),
+    ),
+  );
+  if (cleanExts.length === 0) return 0;
+
+  let rowCount = 0;
+  if (action === 'delete') {
+    const res = await pool.query('DELETE FROM allowed_file_types WHERE extension = ANY($1::text[])', [cleanExts]);
+    rowCount = res.rowCount ?? 0;
+  } else {
+    const res = await pool.query(
+      `UPDATE allowed_file_types
+          SET is_enabled = $1,
+              updated_at = NOW()
+        WHERE extension = ANY($2::text[])`,
+      [action === 'enable', cleanExts],
+    );
+    rowCount = res.rowCount ?? 0;
+  }
+
+  await refreshFileTypesCache(pool);
+  return rowCount;
+}

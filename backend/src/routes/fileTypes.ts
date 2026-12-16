@@ -5,6 +5,7 @@ import type { AuthGuards } from '../plugins/auth.js';
 import { writeAudit, type AuditContext } from '../services/audit.js';
 import {
   addFileType,
+  batchUpdateFileTypes,
   deleteFileType,
   getActiveAllowedExtensions,
   getActiveFileTypes,
@@ -224,6 +225,50 @@ export function registerFileTypeRoutes(app: FastifyInstance, deps: FileTypeRoute
       );
 
       return { items };
+    },
+  );
+
+  // إجراءات جماعية لصيغ الملفات (تفعيل / تعطيل / حذف المحدد)
+  app.post(
+    '/settings/file-types/batch',
+    {
+      preHandler: [guards.requireAuth, guards.requireAdmin],
+      schema: {
+        body: {
+          type: 'object',
+          required: ['action', 'extensions'],
+          additionalProperties: false,
+          properties: {
+            action: { type: 'string', enum: ['enable', 'disable', 'delete'] },
+            extensions: {
+              type: 'array',
+              minItems: 1,
+              maxItems: 100,
+              items: { type: 'string', minLength: 1, maxLength: 16 },
+            },
+          },
+        },
+      },
+    },
+    async (request) => {
+      const body = request.body as {
+        action: 'enable' | 'disable' | 'delete';
+        extensions: string[];
+      };
+      const affectedCount = await batchUpdateFileTypes(pool, body.action, body.extensions);
+      await writeAudit(
+        pool,
+        {
+          actorUserId: request.authUser!.id,
+          actorUsername: request.authUser!.username,
+          action: 'file_type.batch_updated',
+          entityType: 'file_type',
+          entityId: 'batch',
+          details: { action: body.action, extensions: body.extensions, affectedCount },
+        },
+        extractAuditContext(request),
+      );
+      return { ok: true, affectedCount };
     },
   );
 }

@@ -845,3 +845,368 @@ export async function findReferenceHints(
   const exactNormalizedMatch = hints.find((h) => h.exactNormalized) ?? null;
   return { hints, exactNormalizedMatch };
 }
+
+export interface WorkflowNode {
+  linkId: string | null;
+  id: string;
+  reference: string | null;
+  sequenceNumber: string | null;
+  title: string | null;
+  type: DocumentTypeDb;
+  date: string;
+  departmentName: string | null;
+  relationNote: string;
+  depth: number;
+  parentId?: string;
+  childId?: string;
+}
+
+export interface DocumentWorkflowResult {
+  current: {
+    id: string;
+    reference: string | null;
+    sequenceNumber: string | null;
+    title: string | null;
+    type: DocumentTypeDb;
+    date: string;
+    departmentName: string | null;
+  };
+  previous: WorkflowNode[];
+  next: WorkflowNode[];
+  upstream: WorkflowNode[];
+  downstream: WorkflowNode[];
+}
+
+export async function findLinkCandidates(
+  db: Queryable,
+  q: string,
+  access: DocumentAccessScope,
+  excludeId?: string,
+  allowedTypes?: DocumentTypeDb[],
+): Promise<
+  Array<{
+    id: string;
+    reference: string | null;
+    sequenceNumber: string | null;
+    title: string | null;
+    type: DocumentTypeDb;
+    date: string;
+    departmentName: string | null;
+  }>
+> {
+  const trimmed = q.trim();
+  const params: unknown[] = [
+    access.isAdmin,
+    access.departmentId,
+    excludeId ?? null,
+    allowedTypes ?? null,
+  ];
+  let qCond = '';
+  if (trimmed) {
+    params.push(containsPattern(trimmed.toLowerCase()));
+    const p = `$${params.length}`;
+    qCond = ` AND (
+      lower(coalesce(doc.reference, '')) LIKE ${p} ESCAPE '\\'
+      OR lower(coalesce(doc.sequence_number, '')) LIKE ${p} ESCAPE '\\'
+      OR lower(coalesce(doc.title, '')) LIKE ${p} ESCAPE '\\'
+      OR doc.notes ILIKE ${p} ESCAPE '\\'
+    )`;
+  }
+
+  const { rows } = await db.query<{
+    id: string;
+    reference: string | null;
+    sequence_number: string | null;
+    title: string | null;
+    doc_type: DocumentTypeDb;
+    transaction_date: string;
+    department_name: string | null;
+  }>(
+    `SELECT doc.id,
+            doc.reference,
+            doc.sequence_number,
+            doc.title,
+            doc.doc_type,
+            to_char(doc.transaction_date, 'YYYY-MM-DD') AS transaction_date,
+            dep.name AS department_name
+       FROM documents doc
+       LEFT JOIN departments dep ON dep.id = doc.department_id
+      WHERE doc.deleted_at IS NULL
+        AND doc.doc_type::text <> 'custody'
+        AND ($1::boolean OR doc.department_id = $2)
+        AND ($3::uuid IS NULL OR doc.id <> $3)
+        AND ($4::text[] IS NULL OR doc.doc_type::text = ANY($4))
+        ${qCond}
+      ORDER BY doc.transaction_date DESC, doc.created_at DESC
+      LIMIT 12`,
+    params,
+  );
+
+  return rows.map((r) => ({
+    id: r.id,
+    reference: r.reference,
+    sequenceNumber: r.sequence_number,
+    title: r.title,
+    type: r.doc_type,
+    date: r.transaction_date,
+    departmentName: r.department_name,
+  }));
+}
+
+export async function getDocumentWorkflow(
+  db: Queryable,
+  documentId: string,
+  access: DocumentAccessScope,
+  allowedTypes?: DocumentTypeDb[],
+): Promise<DocumentWorkflowResult | null> {
+  const currentRes = await db.query<{
+    id: string;
+    reference: string | null;
+    sequence_number: string | null;
+    title: string | null;
+    doc_type: DocumentTypeDb;
+    transaction_date: string;
+    department_name: string | null;
+  }>(
+    `SELECT doc.id, doc.reference, doc.sequence_number, doc.title, doc.doc_type,
+            to_char(doc.transaction_date, 'YYYY-MM-DD') AS transaction_date,
+            dep.name AS department_name
+       FROM documents doc
+       LEFT JOIN departments dep ON dep.id = doc.department_id
+      WHERE doc.id = $1
+        AND ($2::boolean OR doc.department_id = $3)`,
+    [documentId, access.isAdmin, access.departmentId],
+  );
+  const curRow = currentRes.rows[0];
+  if (!curRow) return null;
+
+  const [upRes, downRes] = await Promise.all([
+    db.query<{
+      link_id: string;
+      id: string;
+      reference: string | null;
+      sequence_number: string | null;
+      title: string | null;
+      doc_type: DocumentTypeDb;
+      transaction_date: string;
+      department_name: string | null;
+      relation_note: string;
+      depth: number;
+      child_id: string;
+    }>(
+      `WITH RECURSIVE up AS (
+         SELECT l.id AS link_id,
+                l.parent_document_id AS doc_id,
+                l.child_document_id AS via_child_id,
+                l.relation_note,
+                1 AS depth,
+                ARRAY[l.child_document_id, l.parent_document_id] AS visited
+           FROM document_links l
+          WHERE l.child_document_id = $1
+         UNION ALL
+         SELECT l.id AS link_id,
+                l.parent_document_id AS doc_id,
+                l.child_document_id AS via_child_id,
+                l.relation_note,
+                up.depth + 1,
+                up.visited || l.parent_document_id
+           FROM document_links l
+           JOIN up ON l.child_document_id = up.doc_id
+          WHERE up.depth < 10
+            AND NOT (l.parent_document_id = ANY(up.visited))
+       )
+       SELECT up.link_id,
+              doc.id,
+              doc.reference,
+              doc.sequence_number,
+              doc.title,
+              doc.doc_type,
+              to_char(doc.transaction_date, 'YYYY-MM-DD') AS transaction_date,
+              dep.name AS department_name,
+              up.relation_note,
+              up.depth,
+              up.via_child_id AS child_id
+         FROM up
+         JOIN documents doc ON doc.id = up.doc_id
+         LEFT JOIN departments dep ON dep.id = doc.department_id
+        WHERE doc.deleted_at IS NULL
+          AND ($2::boolean OR doc.department_id = $3)
+          AND ($4::text[] IS NULL OR doc.doc_type::text = ANY($4))
+        ORDER BY up.depth DESC, doc.transaction_date ASC, doc.created_at ASC`,
+      [documentId, access.isAdmin, access.departmentId, allowedTypes ?? null],
+    ),
+    db.query<{
+      link_id: string;
+      id: string;
+      reference: string | null;
+      sequence_number: string | null;
+      title: string | null;
+      doc_type: DocumentTypeDb;
+      transaction_date: string;
+      department_name: string | null;
+      relation_note: string;
+      depth: number;
+      parent_id: string;
+    }>(
+      `WITH RECURSIVE down AS (
+         SELECT l.id AS link_id,
+                l.child_document_id AS doc_id,
+                l.parent_document_id AS via_parent_id,
+                l.relation_note,
+                1 AS depth,
+                ARRAY[l.parent_document_id, l.child_document_id] AS visited
+           FROM document_links l
+          WHERE l.parent_document_id = $1
+         UNION ALL
+         SELECT l.id AS link_id,
+                l.child_document_id AS doc_id,
+                l.parent_document_id AS via_parent_id,
+                l.relation_note,
+                down.depth + 1,
+                down.visited || l.child_document_id
+           FROM document_links l
+           JOIN down ON l.parent_document_id = down.doc_id
+          WHERE down.depth < 10
+            AND NOT (l.child_document_id = ANY(down.visited))
+       )
+       SELECT down.link_id,
+              doc.id,
+              doc.reference,
+              doc.sequence_number,
+              doc.title,
+              doc.doc_type,
+              to_char(doc.transaction_date, 'YYYY-MM-DD') AS transaction_date,
+              dep.name AS department_name,
+              down.relation_note,
+              down.depth,
+              down.via_parent_id AS parent_id
+         FROM down
+         JOIN documents doc ON doc.id = down.doc_id
+         LEFT JOIN departments dep ON dep.id = doc.department_id
+        WHERE doc.deleted_at IS NULL
+          AND ($2::boolean OR doc.department_id = $3)
+          AND ($4::text[] IS NULL OR doc.doc_type::text = ANY($4))
+        ORDER BY down.depth ASC, doc.transaction_date ASC, doc.created_at ASC`,
+      [documentId, access.isAdmin, access.departmentId, allowedTypes ?? null],
+    ),
+  ]);
+
+  const mapNode = (r: {
+    link_id: string;
+    id: string;
+    reference: string | null;
+    sequence_number: string | null;
+    title: string | null;
+    doc_type: DocumentTypeDb;
+    transaction_date: string;
+    department_name: string | null;
+    relation_note: string;
+    depth: number;
+    child_id?: string;
+    parent_id?: string;
+  }): WorkflowNode => ({
+    linkId: r.link_id,
+    id: r.id,
+    reference: r.reference,
+    sequenceNumber: r.sequence_number,
+    title: r.title,
+    type: r.doc_type,
+    date: r.transaction_date,
+    departmentName: r.department_name,
+    relationNote: r.relation_note || '',
+    depth: r.depth,
+    ...(r.parent_id ? { parentId: r.parent_id } : {}),
+    ...(r.child_id ? { childId: r.child_id } : {}),
+  });
+
+  const upstream = upRes.rows.map(mapNode);
+  const downstream = downRes.rows.map(mapNode);
+
+  return {
+    current: {
+      id: curRow.id,
+      reference: curRow.reference,
+      sequenceNumber: curRow.sequence_number,
+      title: curRow.title,
+      type: curRow.doc_type,
+      date: curRow.transaction_date,
+      departmentName: curRow.department_name,
+    },
+    previous: upstream.filter((n) => n.depth === 1),
+    next: downstream.filter((n) => n.depth === 1),
+    upstream,
+    downstream,
+  };
+}
+
+export async function createDocumentLink(
+  db: Queryable,
+  parentId: string,
+  childId: string,
+  relationNote: string,
+  userId: string,
+  access: DocumentAccessScope,
+): Promise<{ status: 'created'; linkId: string } | { status: 'not_found' | 'self_link' | 'duplicate' | 'cycle' }> {
+  if (parentId === childId) return { status: 'self_link' };
+
+  const docsRes = await db.query<{ id: string }>(
+    `SELECT id FROM documents
+      WHERE id = ANY($1::uuid[])
+        AND deleted_at IS NULL
+        AND ($2::boolean OR department_id = $3)`,
+    [[parentId, childId], access.isAdmin, access.departmentId],
+  );
+  if (docsRes.rows.length < 2) return { status: 'not_found' };
+
+  const existingPair = await db.query<{ id: string }>(
+    `SELECT id FROM document_links WHERE parent_document_id = $1 AND child_document_id = $2 LIMIT 1`,
+    [parentId, childId],
+  );
+  if (existingPair.rows.length > 0) return { status: 'duplicate' };
+
+  // التحقق من عدم حدوث حلقة دائرية (هل childId جد لـ parentId؟)
+  const cycleRes = await db.query<{ found: boolean }>(
+    `WITH RECURSIVE reach AS (
+       SELECT child_document_id AS doc_id, ARRAY[parent_document_id, child_document_id] AS visited
+         FROM document_links
+        WHERE parent_document_id = $1
+       UNION ALL
+       SELECT l.child_document_id, reach.visited || l.child_document_id
+         FROM document_links l
+         JOIN reach ON l.parent_document_id = reach.doc_id
+        WHERE array_length(reach.visited, 1) < 25
+          AND NOT (l.child_document_id = ANY(reach.visited))
+     )
+     SELECT EXISTS(SELECT 1 FROM reach WHERE doc_id = $2) AS found`,
+    [childId, parentId],
+  );
+  if (cycleRes.rows[0]?.found) return { status: 'cycle' };
+
+  const inserted = await db.query<{ id: string }>(
+    `INSERT INTO document_links (parent_document_id, child_document_id, relation_note, created_by)
+     VALUES ($1, $2, $3, $4)
+     RETURNING id`,
+    [parentId, childId, relationNote.trim().slice(0, 200), userId],
+  );
+  return { status: 'created', linkId: inserted.rows[0]!.id };
+}
+
+export async function deleteDocumentLink(
+  db: Queryable,
+  documentId: string,
+  linkId: string,
+  access: DocumentAccessScope,
+): Promise<boolean> {
+  const docCheck = await db.query<{ id: string }>(
+    `SELECT id FROM documents WHERE id = $1 AND ($2::boolean OR department_id = $3)`,
+    [documentId, access.isAdmin, access.departmentId],
+  );
+  if (docCheck.rows.length === 0) return false;
+
+  const res = await db.query(
+    `DELETE FROM document_links
+      WHERE id = $1 AND (parent_document_id = $2 OR child_document_id = $2)`,
+    [linkId, documentId],
+  );
+  return (res.rowCount ?? 0) > 0;
+}

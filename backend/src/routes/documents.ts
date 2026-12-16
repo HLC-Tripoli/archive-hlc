@@ -8,6 +8,7 @@ import {
   assertDepartmentPermission,
   assertPermission,
   hasDepartmentPermission,
+  hasPermission,
   type DepartmentPermission,
 } from '../lib/permissions.js';
 import type { SessionUserInfo } from '../services/sessions.js';
@@ -16,11 +17,15 @@ import type { AuthGuards } from '../plugins/auth.js';
 import { writeAudit, type AuditContext } from '../services/audit.js';
 import { getDepartmentById } from '../services/departments.js';
 import {
+  createDocumentLink,
+  deleteDocumentLink,
   DOCUMENT_STATUSES,
   DOCUMENT_TYPES,
+  findLinkCandidates,
   findReferenceHints,
   getDocumentById,
   getDocumentHistory,
+  getDocumentWorkflow,
   insertDocument,
   listDocuments,
   normalizeSequenceNumber,
@@ -237,6 +242,37 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
   );
 
   app.get(
+    '/documents/link-candidates',
+    {
+      preHandler: guards.requireAuth,
+      schema: {
+        querystring: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            q: { type: 'string', maxLength: 200 },
+            excludeId: { type: 'string', maxLength: 64 },
+          },
+        },
+      },
+    },
+    async (request) => {
+      assertPermission(request.authUser!, 'view');
+      const access = resolveDocumentAccessScope(request.authUser!);
+      const query = request.query as { q?: string; excludeId?: string };
+      const excludeId = query.excludeId && isUuid(query.excludeId) ? query.excludeId : undefined;
+      const items = await findLinkCandidates(
+        pool,
+        query.q ?? '',
+        access,
+        excludeId,
+        allowedDocTypesForUser(request.authUser!),
+      );
+      return { items };
+    },
+  );
+
+  app.get(
     '/documents/:id',
     { preHandler: guards.requireAuth, schema: { params: ID_PARAMS_SCHEMA } },
     async (request) => {
@@ -265,6 +301,142 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
     },
   );
 
+  app.get(
+    '/documents/:id/workflow',
+    { preHandler: guards.requireAuth, schema: { params: ID_PARAMS_SCHEMA } },
+    async (request) => {
+      assertPermission(request.authUser!, 'view');
+      const access = resolveDocumentAccessScope(request.authUser!);
+      const { id } = request.params as { id: string };
+      if (!isUuid(id)) throw ApiError.notFound('المعاملة غير موجودة.');
+      const workflow = await getDocumentWorkflow(
+        pool,
+        id,
+        access,
+        allowedDocTypesForUser(request.authUser!),
+      );
+      if (!workflow) throw ApiError.notFound('المعاملة غير موجودة.');
+      return workflow;
+    },
+  );
+
+  app.post(
+    '/documents/:id/links',
+    {
+      preHandler: guards.requireAuth,
+      schema: {
+        params: ID_PARAMS_SCHEMA,
+        body: {
+          type: 'object',
+          required: ['targetId'],
+          additionalProperties: false,
+          properties: {
+            targetId: { type: 'string', maxLength: 64 },
+            direction: { type: 'string', enum: ['previous', 'next'], default: 'next' },
+            relationNote: { type: 'string', maxLength: 200 },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const user = request.authUser!;
+      if (!hasPermission(user, 'edit') && !hasPermission(user, 'create')) {
+        throw new ApiError(403, 'permission_denied', 'ليس لديك صلاحية ربط المعاملات في الدورة المستندية.');
+      }
+      const access = resolveDocumentAccessScope(user);
+      const { id } = request.params as { id: string };
+      const body = request.body as {
+        targetId: string;
+        direction?: 'previous' | 'next';
+        relationNote?: string;
+      };
+      if (!isUuid(id) || !isUuid(body.targetId)) {
+        throw ApiError.badRequest('invalid_id', 'معرّف المعاملة غير صالح.');
+      }
+      const direction = body.direction === 'previous' ? 'previous' : 'next';
+      const parentId = direction === 'previous' ? body.targetId : id;
+      const childId = direction === 'previous' ? id : body.targetId;
+      const note = (body.relationNote ?? '').trim();
+
+      const res = await withTransaction(pool, async (client) => {
+        const outcome = await createDocumentLink(client, parentId, childId, note, user.id, access);
+        if (outcome.status === 'self_link') {
+          throw ApiError.badRequest('self_link', 'لا يمكن ربط المعاملة بنفسها.');
+        }
+        if (outcome.status === 'not_found') {
+          throw ApiError.notFound('تعذّر العثور على إحدى المعاملتين لربطهما.');
+        }
+        if (outcome.status === 'duplicate') {
+          throw ApiError.conflict('duplicate_link', 'هاتان المعاملتان مربوطتان بالفعل في هذا الاتجاه.');
+        }
+        if (outcome.status === 'cycle') {
+          throw ApiError.conflict('workflow_cycle', 'لا يمكن إنشاء حلقة دائرية في الدورة المستندية.');
+        }
+        if (outcome.status !== 'created') {
+          throw ApiError.badRequest('link_failed', 'تعذّر إنشاء الرابط.');
+        }
+        await writeAudit(
+          client,
+          {
+            actorUserId: user.id,
+            actorUsername: user.username,
+            action: 'document.linked',
+            entityType: 'document',
+            entityId: id,
+            details: { parentId, childId, linkId: outcome.linkId, relationNote: note || null },
+          },
+          auditContextOf(request),
+        );
+        return outcome;
+      });
+      reply.code(201);
+      return { ok: true, linkId: res.linkId };
+    },
+  );
+
+  app.delete(
+    '/documents/:id/links/:linkId',
+    {
+      preHandler: guards.requireAuth,
+      schema: {
+        params: {
+          type: 'object',
+          required: ['id', 'linkId'],
+          properties: {
+            id: { type: 'string', maxLength: 64 },
+            linkId: { type: 'string', maxLength: 64 },
+          },
+        },
+      },
+    },
+    async (request) => {
+      assertPermission(request.authUser!, 'edit');
+      const access = resolveDocumentAccessScope(request.authUser!);
+      const { id, linkId } = request.params as { id: string; linkId: string };
+      if (!isUuid(id) || !isUuid(linkId)) {
+        throw ApiError.notFound('الرابط غير موجود.');
+      }
+      const removed = await withTransaction(pool, async (client) => {
+        const ok = await deleteDocumentLink(client, id, linkId, access);
+        if (!ok) throw ApiError.notFound('الرابط غير موجود.');
+        await writeAudit(
+          client,
+          {
+            actorUserId: request.authUser!.id,
+            actorUsername: request.authUser!.username,
+            action: 'document.unlinked',
+            entityType: 'document',
+            entityId: id,
+            details: { linkId },
+          },
+          auditContextOf(request),
+        );
+        return true;
+      });
+      return { ok: removed };
+    },
+  );
+
   app.post(
     '/documents',
     {
@@ -274,7 +446,11 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
           type: 'object',
           additionalProperties: false,
           required: ['type'],
-          properties: BODY_PROPERTIES,
+          properties: {
+            ...BODY_PROPERTIES,
+            linkedParentId: { type: ['string', 'null'], maxLength: 64 },
+            relationNote: { type: 'string', maxLength: 200 },
+          },
         },
       },
     },
@@ -282,6 +458,8 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
       assertPermission(request.authUser!, 'create');
       const body = request.body as Partial<DocumentInput> & {
         type: DocumentTypeDb;
+        linkedParentId?: string | null;
+        relationNote?: string;
       };
       const access = resolveDocumentAccessScope(request.authUser!);
       if (body.type === 'custody') {
@@ -349,6 +527,10 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
         if (!department) throw ApiError.badRequest('invalid_department', 'الإدارة المحددة غير موجودة.');
       }
 
+      if (body.linkedParentId && !isUuid(body.linkedParentId)) {
+        throw ApiError.badRequest('invalid_linked_parent', 'معرّف المعاملة السابقة المرتبطة غير صالح.');
+      }
+
       const userId = request.authUser!.id;
       const id = await withTransaction(pool, async (client) => {
         const createdId = await insertDocument(
@@ -380,6 +562,19 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
           },
           auditContextOf(request),
         );
+        if (body.linkedParentId) {
+          const linkOutcome = await createDocumentLink(
+            client,
+            body.linkedParentId,
+            createdId,
+            (body.relationNote ?? '').trim(),
+            userId,
+            access,
+          );
+          if (linkOutcome.status !== 'created') {
+            throw ApiError.badRequest('invalid_linked_parent', 'تعذّر ربط المعاملة الجديدة بالمعاملة السابقة المحددة.');
+          }
+        }
         return createdId;
       });
 

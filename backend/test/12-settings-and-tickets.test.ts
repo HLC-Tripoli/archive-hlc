@@ -42,8 +42,8 @@ test('GET /version returns current application version and header', async () => 
   const res = await apiRequest(context.app, employeeClient, 'GET', '/version');
   assert.equal(res.statusCode, 200);
   const body = res.json() as { version: string };
-  assert.equal(body.version, '1.0.72');
-  assert.equal(res.headers['x-app-version'], '1.0.72');
+  assert.equal(body.version, '1.0.73');
+  assert.equal(res.headers['x-app-version'], '1.0.73');
 });
 
 test('GET /settings returns default uploadMaxMb', async () => {
@@ -590,4 +590,93 @@ test('GET /documents?deletedOnly=true returns only deleted rows, and GET /audit?
   assert.equal(auditByArabicAction.statusCode, 200);
   const byActionItems = (auditByArabicAction.json() as { items: Array<{ action: string }> }).items;
   assert.ok(byActionItems.some((row) => row.action === 'document.deleted'));
+});
+
+test('systemSubtitle setting, batch file types, and document workflow chain work end to end', async () => {
+  // 1. systemSubtitle updates public and authenticated settings
+  const patchSubtitle = await apiRequest(context.app, adminClient, 'PATCH', '/settings', {
+    payload: { systemName: 'هاتف ليبيا', systemSubtitle: 'نظام الأرشيف المتكامل' },
+  });
+  assert.equal(patchSubtitle.statusCode, 200);
+  assert.equal((patchSubtitle.json() as { systemSubtitle: string }).systemSubtitle, 'نظام الأرشيف المتكامل');
+
+  const pubRes = await context.app.inject({ method: 'GET', url: '/api/v1/settings/public' });
+  assert.equal(pubRes.statusCode, 200);
+  assert.equal((pubRes.json() as { systemSubtitle: string }).systemSubtitle, 'نظام الأرشيف المتكامل');
+
+  await apiRequest(context.app, adminClient, 'PATCH', '/settings', {
+    payload: { systemSubtitle: 'الأرشيف الإلكتروني' },
+  });
+
+  // 2. Batch file types disable & re-enable
+  const batchDisable = await apiRequest(context.app, adminClient, 'POST', '/settings/file-types/batch', {
+    payload: { action: 'disable', extensions: ['bmp', 'gif'] },
+  });
+  assert.equal(batchDisable.statusCode, 200);
+  assert.equal((batchDisable.json() as { affectedCount: number }).affectedCount, 2);
+
+  const batchEnable = await apiRequest(context.app, adminClient, 'POST', '/settings/file-types/batch', {
+    payload: { action: 'enable', extensions: ['bmp', 'gif'] },
+  });
+  assert.equal(batchEnable.statusCode, 200);
+  assert.equal((batchEnable.json() as { affectedCount: number }).affectedCount, 2);
+
+  // 3. Document workflow (الدورة المستندية): link step 1 -> step 2 -> step 3, reject cycle, unlink
+  const deptsRes = await apiRequest(context.app, adminClient, 'GET', '/departments');
+  const deptId = (deptsRes.json() as { items: Array<{ id: string }> }).items[0]!.id;
+
+  const step1 = await apiRequest(context.app, adminClient, 'POST', '/documents', {
+    payload: { type: 'incoming', reference: 'WF-1', title: 'رسالة واردة أولى', departmentId: deptId },
+  });
+  assert.equal(step1.statusCode, 201);
+  const id1 = (step1.json() as { document: { id: string } }).document.id;
+
+  const step2 = await apiRequest(context.app, adminClient, 'POST', '/documents', {
+    payload: {
+      type: 'outgoing',
+      reference: 'WF-2',
+      title: 'رد صادر مرتبط بالواردة',
+      departmentId: deptId,
+      linkedParentId: id1,
+      relationNote: 'رد على الوارد',
+    },
+  });
+  assert.equal(step2.statusCode, 201);
+  const id2 = (step2.json() as { document: { id: string } }).document.id;
+
+  const step3 = await apiRequest(context.app, adminClient, 'POST', '/documents', {
+    payload: {
+      type: 'report',
+      title: 'تقرير متابعة للدورة',
+      departmentId: deptId,
+    },
+  });
+  assert.equal(step3.statusCode, 201);
+  const id3 = (step3.json() as { document: { id: string } }).document.id;
+
+  const link2to3 = await apiRequest(context.app, adminClient, 'POST', `/documents/${id2}/links`, {
+    payload: { targetId: id3, direction: 'next', relationNote: 'استكمال' },
+  });
+  assert.equal(link2to3.statusCode, 201);
+  const linkId2to3 = (link2to3.json() as { linkId: string }).linkId;
+
+  // Cycle check: linking step 1 as next of step 3 (3 -> 1) must be rejected with 409
+  const cycleRes = await apiRequest(context.app, adminClient, 'POST', `/documents/${id3}/links`, {
+    payload: { targetId: id1, direction: 'next' },
+  });
+  assert.equal(cycleRes.statusCode, 409);
+
+  // Workflow on step 2 should show step 1 in previous/upstream and step 3 in next/downstream
+  const wf2Res = await apiRequest(context.app, adminClient, 'GET', `/documents/${id2}/workflow`);
+  assert.equal(wf2Res.statusCode, 200);
+  const wf2 = wf2Res.json() as {
+    previous: Array<{ id: string }>;
+    next: Array<{ id: string }>;
+  };
+  assert.ok(wf2.previous.some((n) => n.id === id1));
+  assert.ok(wf2.next.some((n) => n.id === id3));
+
+  // Unlink 2 -> 3
+  const unlinkRes = await apiRequest(context.app, adminClient, 'DELETE', `/documents/${id2}/links/${linkId2to3}`);
+  assert.equal(unlinkRes.statusCode, 200);
 });

@@ -7,6 +7,7 @@ import {
   getAllSettings,
   getDefaultLanguage,
   getSystemName,
+  getSystemSubtitle,
   setSetting,
 } from '../services/settings.js';
 
@@ -27,13 +28,14 @@ function extractAuditContext(request: FastifyRequest): AuditContext {
 export function registerSettingsRoutes(app: FastifyInstance, deps: SettingsRoutesDeps): void {
   const { pool, guards, defaultUploadMaxMb, defaultSessionTtlHours } = deps;
 
-  // إعدادات عامة مرئية قبل تسجيل الدخول (اسم المنظومة واللغة الافتراضية)
+  // إعدادات عامة مرئية قبل تسجيل الدخول (اسم المنظومة والوصف الفرعي واللغة الافتراضية)
   app.get('/settings/public', async () => {
-    const [systemName, defaultLanguage] = await Promise.all([
+    const [systemName, systemSubtitle, defaultLanguage] = await Promise.all([
       getSystemName(pool),
+      getSystemSubtitle(pool),
       getDefaultLanguage(pool),
     ]);
-    return { systemName, defaultLanguage };
+    return { systemName, systemSubtitle, defaultLanguage };
   });
 
   // استرجاع الإعدادات العامة (متاح لجميع المستخدمين المسجلين لعرض قيود الرفع وحالة التذاكر)
@@ -55,6 +57,7 @@ export function registerSettingsRoutes(app: FastifyInstance, deps: SettingsRoute
           properties: {
             uploadMaxMb: { type: 'integer', minimum: 5, maximum: 100 },
             systemName: { type: 'string', minLength: 1, maxLength: 120 },
+            systemSubtitle: { type: 'string', minLength: 1, maxLength: 120 },
             defaultLanguage: { type: 'string', enum: ['ar', 'en'] },
             sessionTtlHours: { type: 'integer', minimum: 1, maximum: 720 },
             supportTicketsEnabled: { type: 'boolean' },
@@ -67,6 +70,7 @@ export function registerSettingsRoutes(app: FastifyInstance, deps: SettingsRoute
       const body = request.body as {
         uploadMaxMb?: number;
         systemName?: string;
+        systemSubtitle?: string;
         defaultLanguage?: 'ar' | 'en';
         sessionTtlHours?: number;
         supportTicketsEnabled?: boolean;
@@ -88,6 +92,15 @@ export function registerSettingsRoutes(app: FastifyInstance, deps: SettingsRoute
         }
         await setSetting(pool, 'system_name', trimmedName);
         changed.systemName = trimmedName;
+      }
+
+      if (body.systemSubtitle !== undefined) {
+        const trimmedSubtitle = body.systemSubtitle.trim();
+        if (!trimmedSubtitle) {
+          throw ApiError.badRequest('invalid_system_subtitle', 'الوصف الفرعي للمنظومة مطلوب.');
+        }
+        await setSetting(pool, 'system_subtitle', trimmedSubtitle);
+        changed.systemSubtitle = trimmedSubtitle;
       }
 
       if (body.defaultLanguage !== undefined) {

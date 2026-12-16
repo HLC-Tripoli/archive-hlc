@@ -103,6 +103,9 @@
     "auth.password.changed": "تغيير كلمة المرور",
     "document.created": "تسجيل معاملة",
     "document.updated": "تعديل معاملة",
+    "document.linked": "ربط في الدورة المستندية",
+    "document.unlinked": "فك ربط الدورة المستندية",
+    "file_type.batch_updated": "تحديث صيغ الملفات",
     "document.deleted": "حذف معاملة",
     "document.restored": "استعادة معاملة",
     "file.uploaded": "رفع مرفق",
@@ -137,7 +140,7 @@
   var LEGACY_DOCUMENTS_KEY = "hl_archive_data_v1";
   var LEGACY_DEPARTMENTS_KEY = "hl_archive_departments_v1";
 
-  var CURRENT_APP_VERSION = "1.0.72";
+  var CURRENT_APP_VERSION = "1.0.73";
 
   var notificationPollTimer = null;
   var updateCheckTimer = null;
@@ -220,12 +223,15 @@
     uploadMaxMb: 25,
     systemSettings: {
       systemName: "هاتف ليبيا",
+      systemSubtitle: "الأرشيف الإلكتروني",
       defaultLanguage: "ar",
       sessionTtlHours: 24,
       supportTicketsEnabled: true,
       uploadMaxMb: 25
     },
     selectedDocIds: new Set(),
+    selectedFileTypeExts: new Set(),
+    scannedPages: [],
     activeTicketId: null,
     tickets: [],
     notifications: [],
@@ -297,13 +303,18 @@
   }
 
   function applySystemBranding() {
+    var isEn = window.I18N && window.I18N.getLanguage() === "en";
     var sysName = (state.systemSettings && state.systemSettings.systemName) || _t("brand_name");
+    var rawSub = (state.systemSettings && state.systemSettings.systemSubtitle) || _t("brand_sub");
+    var sysSub = (isEn && rawSub === "الأرشيف الإلكتروني") ? _t("brand_sub") : rawSub;
     document.querySelectorAll("[data-system-name]").forEach(function (node) {
       node.textContent = sysName;
     });
+    document.querySelectorAll("[data-system-subtitle]").forEach(function (node) {
+      node.textContent = sysSub;
+    });
     if (sysName) {
-      var suffix = window.I18N && window.I18N.getLanguage() === "en" ? "Electronic Archive" : "الأرشيف الإلكتروني";
-      document.title = sysName + " — " + suffix;
+      document.title = sysName + " - " + sysSub;
     }
   }
 
@@ -529,6 +540,8 @@
     if (warn) {
       warn.hidden = true;
       warn.textContent = "";
+      warn.removeAttribute("data-ref-doc-id");
+      warn.classList.remove("is-clickable");
     }
   }
 
@@ -560,6 +573,8 @@
             title: exact.title || "—",
             date: exact.date ? formatDate(exact.date) : "—"
           });
+          warn.setAttribute("data-ref-doc-id", exact.id);
+          warn.classList.add("is-clickable");
           warn.hidden = false;
         } else {
           hideReferenceWarning();
@@ -575,13 +590,13 @@
             '<div class="ref-suggestions-head">' + escapeHTML(_t("ref_suggestions_header")) + "</div>" +
             hints.map(function (h) {
               return (
-                '<div class="ref-suggestion-item' + (h.exactNormalized ? " is-exact-norm" : "") + '">' +
+                '<button type="button" class="ref-suggestion-item ref-suggestion-btn' + (h.exactNormalized ? " is-exact-norm" : "") + '" data-ref-doc-id="' + escapeHTML(h.id) + '">' +
                 '<div class="ref-suggestion-top">' +
                 '<span class="ref-suggestion-code">' + escapeHTML(h.reference) + "</span>" +
                 '<span class="ref-suggestion-meta">' + escapeHTML(getTypeLabel(h.type) + " — " + (h.date ? formatDate(h.date) : "—")) + "</span>" +
                 "</div>" +
                 '<div class="ref-suggestion-title">' + escapeHTML(h.title || "—") + "</div>" +
-                "</div>"
+                "</button>"
               );
             }).join("");
           box.hidden = false;
@@ -1843,7 +1858,111 @@
     senderInput.focus();
   }
 
-  async function openDocumentForm(mode, documentId, defaultType, allowAll) {
+  function clearSelectedWorkflowParent() {
+    if (el("workflowLinkedParentId")) el("workflowLinkedParentId").value = "";
+    if (el("workflowParentSearch")) {
+      el("workflowParentSearch").value = "";
+      el("workflowParentSearch").hidden = false;
+    }
+    if (el("workflowSelectedParentChip")) {
+      el("workflowSelectedParentChip").hidden = true;
+      el("workflowSelectedParentChip").innerHTML = "";
+    }
+    if (el("workflowParentSuggestions")) {
+      el("workflowParentSuggestions").hidden = true;
+      el("workflowParentSuggestions").innerHTML = "";
+    }
+    if (el("workflowRelationNote")) {
+      el("workflowRelationNote").hidden = true;
+      el("workflowRelationNote").value = "";
+    }
+  }
+
+  function setSelectedWorkflowParent(item, note) {
+    if (!item || !item.id) return;
+    if (el("workflowLinkedParentId")) el("workflowLinkedParentId").value = item.id;
+    if (el("workflowParentSearch")) {
+      el("workflowParentSearch").value = "";
+      el("workflowParentSearch").hidden = true;
+    }
+    if (el("workflowParentSuggestions")) {
+      el("workflowParentSuggestions").hidden = true;
+      el("workflowParentSuggestions").innerHTML = "";
+    }
+    var chip = el("workflowSelectedParentChip");
+    if (chip) {
+      var label = (item.reference ? item.reference + " — " : "") + (item.title || "—");
+      chip.innerHTML =
+        "<span>" + escapeHTML(getTypeLabel(item.type) + ": " + label) + "</span>" +
+        '<button type="button" class="small-button" id="clearWorkflowParentBtn" aria-label="إزالة">✕</button>';
+      chip.hidden = false;
+      var clearBtn = el("clearWorkflowParentBtn");
+      if (clearBtn) {
+        clearBtn.addEventListener("click", clearSelectedWorkflowParent);
+      }
+    }
+    if (el("workflowRelationNote")) {
+      el("workflowRelationNote").hidden = false;
+      if (note) el("workflowRelationNote").value = note;
+    }
+  }
+
+  var workflowParentSearchSeq = 0;
+  async function lookupWorkflowParentCandidates(q) {
+    var box = el("workflowParentSuggestions");
+    if (!box) return;
+    var trimmed = String(q || "").trim();
+    if (!trimmed) {
+      box.hidden = true;
+      box.innerHTML = "";
+      return;
+    }
+    var seq = ++workflowParentSearchSeq;
+    try {
+      var res = await api.get("/documents/link-candidates", { q: trimmed });
+      if (seq !== workflowParentSearchSeq) return;
+      var items = Array.isArray(res && res.items) ? res.items : [];
+      if (!items.length) {
+        box.hidden = true;
+        box.innerHTML = "";
+        return;
+      }
+      box.innerHTML = items
+        .map(function (item) {
+          return (
+            '<button type="button" class="ref-suggestion-item ref-suggestion-btn" data-wf-pick-id="' +
+            escapeHTML(item.id) +
+            '">' +
+            '<div class="ref-suggestion-top">' +
+            '<span class="ref-suggestion-code">' +
+            escapeHTML(item.reference || item.sequenceNumber || getTypeLabel(item.type)) +
+            "</span>" +
+            '<span class="ref-suggestion-meta">' +
+            escapeHTML(getTypeLabel(item.type) + " — " + (item.date ? formatDate(item.date) : "—")) +
+            "</span>" +
+            "</div>" +
+            '<div class="ref-suggestion-title">' +
+            escapeHTML(item.title || "—") +
+            "</div>" +
+            "</button>"
+          );
+        })
+        .join("");
+      box.querySelectorAll("[data-wf-pick-id]").forEach(function (btn, idx) {
+        btn.addEventListener("click", function () {
+          setSelectedWorkflowParent(items[idx]);
+        });
+      });
+      box.hidden = false;
+    } catch (_) {
+      if (seq === workflowParentSearchSeq) {
+        box.hidden = true;
+        box.innerHTML = "";
+      }
+    }
+  }
+
+  async function openDocumentForm(mode, documentId, defaultType, allowAll, workflowOptions) {
     if (state.uploadingAttachments) {
       toast("انتظر انتهاء رفع المرفقات قبل فتح نافذة أخرى.", "error");
       return;
@@ -1878,6 +1997,13 @@
     form.reset();
     hideReferenceSuggestions();
     hideReferenceWarning();
+    clearSelectedWorkflowParent();
+    if (el("workflowParentFieldGroup")) {
+      el("workflowParentFieldGroup").hidden = Boolean(doc);
+    }
+    if (!doc && workflowOptions && workflowOptions.linkedParent) {
+      setSelectedWorkflowParent(workflowOptions.linkedParent, workflowOptions.relationNote || "");
+    }
     var showTypeSelector = !doc && Boolean(allowAll);
     if (el("documentTypeField")) {
       el("documentTypeField").hidden = !showTypeSelector;
@@ -1917,6 +2043,7 @@
     attachmentInput.value = "";
     attachmentInput.disabled = !canAttachUpload;
     if (el("chooseFilesButton")) el("chooseFilesButton").disabled = !canAttachUpload;
+    if (el("scanAttachmentBtn")) el("scanAttachmentBtn").disabled = !canAttachUpload;
     attachmentsSection.hidden = false;
     if (doc) {
       updateUploadHints();
@@ -2442,7 +2569,17 @@
     }
     // نوع المراسلة نية إنشاء صريحة من القسم الذي فتح النافذة. في التعديل
     // لا نرسله إطلاقاً كي يبقى النوع المخزَّن دون تغيير.
-    if (createMode) payload.type = docType;
+    if (createMode) {
+      payload.type = docType;
+      var wfParentEl = el("workflowLinkedParentId");
+      if (wfParentEl && wfParentEl.value) {
+        payload.linkedParentId = wfParentEl.value;
+        var wfNoteEl = el("workflowRelationNote");
+        if (wfNoteEl && wfNoteEl.value.trim()) {
+          payload.relationNote = wfNoteEl.value.trim();
+        }
+      }
+    }
     // المدير وحده يختار الإدارة؛ أما الموظف فيفرض الخادم إدارته الحالية
     // من قاعدة البيانات، ولا نرسل قيمة محلية قد تكون قديمة.
     if (isAdmin()) payload.departmentId = el("department").value || null;
@@ -3023,6 +3160,9 @@
         '<button type="button" class="detail-tab-btn" role="tab" aria-selected="false" data-detail-tab="history">' +
         escapeHTML(_t("detail_tab_history")) +
         "</button>" +
+        '<button type="button" class="detail-tab-btn" role="tab" aria-selected="false" data-detail-tab="workflow">' +
+        escapeHTML(_t("detail_tab_workflow")) +
+        "</button>" +
         "</div>" +
         '<div id="detailTabPanelDetails" class="detail-tab-panel" role="tabpanel">' +
         '<div class="detail-grid">' +
@@ -3030,11 +3170,13 @@
         '</div><h3 class="detail-subtitle">' + escapeHTML(_t("attachments_section")) + '</h3><div class="attachment-list">' +
         attachments +
         "</div></div>" +
-        '<div id="detailHistoryPanel" class="detail-tab-panel" role="tabpanel" hidden></div>';
+        '<div id="detailHistoryPanel" class="detail-tab-panel" role="tabpanel" hidden></div>' +
+        '<div id="detailWorkflowPanel" class="detail-tab-panel" role="tabpanel" hidden></div>';
 
       var tabButtons = container.querySelectorAll("[data-detail-tab]");
       var detailsPanel = el("detailTabPanelDetails");
       var historyPanel = el("detailHistoryPanel");
+      var workflowPanel = el("detailWorkflowPanel");
       tabButtons.forEach(function (tabBtn) {
         tabBtn.addEventListener("click", function () {
           var targetTab = tabBtn.dataset.detailTab;
@@ -3045,8 +3187,11 @@
           });
           if (detailsPanel) detailsPanel.hidden = targetTab !== "details";
           if (historyPanel) historyPanel.hidden = targetTab !== "history";
+          if (workflowPanel) workflowPanel.hidden = targetTab !== "workflow";
           if (targetTab === "history") {
             loadDocumentHistory(documentId, historyPanel, false);
+          } else if (targetTab === "workflow") {
+            loadDocumentWorkflow(documentId, workflowPanel, doc, deleted, false);
           }
         });
       });
@@ -3122,6 +3267,252 @@
       });
     } catch (error) {
       renderError(container, errorMessage(error));
+    }
+  }
+
+  function renderWorkflowNodeCard(node, options) {
+    options = options || {};
+    var isCurrent = Boolean(options.isCurrent);
+    var canUnlink = Boolean(options.canUnlink && node.depth === 1 && node.linkId);
+    var refLabel = node.reference || node.sequenceNumber || getTypeLabel(node.type);
+    var metaParts = [getTypeLabel(node.type)];
+    if (node.date) metaParts.push(formatDate(node.date));
+    if (node.departmentName) metaParts.push(node.departmentName);
+    return (
+      '<div class="workflow-node' + (isCurrent ? " is-current" : "") + '">' +
+      '<button type="button" class="workflow-node-main"' +
+      (isCurrent ? ' disabled aria-current="step"' : ' data-workflow-open-id="' + escapeHTML(node.id) + '"') +
+      ">" +
+      '<div class="workflow-node-top">' +
+      '<span class="workflow-node-ref">' + escapeHTML(refLabel) + "</span>" +
+      '<span class="workflow-node-meta">' + escapeHTML(metaParts.join(" — ")) + "</span>" +
+      "</div>" +
+      '<div class="workflow-node-title">' + escapeHTML(node.title || "—") + "</div>" +
+      (node.relationNote
+        ? '<div class="workflow-node-note">' + escapeHTML(node.relationNote) + "</div>"
+        : "") +
+      "</button>" +
+      (canUnlink
+        ? '<button type="button" class="small-button delete-button workflow-unlink-btn" data-workflow-unlink="' +
+          escapeHTML(node.linkId) +
+          '">' +
+          escapeHTML(_t("workflow_unlink")) +
+          "</button>"
+        : "") +
+      "</div>"
+    );
+  }
+
+  async function loadDocumentWorkflow(documentId, container, currentDoc, deleted, force) {
+    if (!container) return;
+    if (!force && container.dataset.loaded === documentId) return;
+    container.innerHTML = '<div class="loading">' + escapeHTML(_t("loading_workflow")) + "</div>";
+    try {
+      var wf = await api.get("/documents/" + documentId + "/workflow");
+      container.dataset.loaded = documentId;
+      var upstream = Array.isArray(wf && wf.upstream) ? wf.upstream : [];
+      var downstream = Array.isArray(wf && wf.downstream) ? wf.downstream : [];
+      var canCreate = !deleted && hasPermission("create");
+      var canEdit = !deleted && (hasPermission("edit") || hasPermission("create"));
+      var canUnlink = !deleted && hasPermission("edit");
+
+      var toolbarActions = [];
+      if (canCreate) {
+        toolbarActions.push(
+          '<button type="button" class="small-button" id="workflowAddFollowupBtn">' +
+            escapeHTML(_t("workflow_add_followup")) +
+            "</button>"
+        );
+      }
+      if (canEdit) {
+        toolbarActions.push(
+          '<button type="button" class="small-button" id="workflowToggleLinkBoxBtn">' +
+            escapeHTML(_t("workflow_link_existing")) +
+            "</button>"
+        );
+      }
+
+      var linkBoxHtml = canEdit
+        ? '<div id="workflowLinkBox" class="workflow-link-box" hidden>' +
+          '<div class="workflow-link-row">' +
+          '<select id="workflowLinkDirection">' +
+          '<option value="next">' + escapeHTML(_t("workflow_dir_next")) + "</option>" +
+          '<option value="previous">' + escapeHTML(_t("workflow_dir_previous")) + "</option>" +
+          "</select>" +
+          '<input id="workflowExistingRelationNote" type="text" maxlength="200" placeholder="' +
+          escapeHTML(_t("workflow_note_placeholder")) +
+          '">' +
+          "</div>" +
+          '<div class="ref-autocomplete-wrap">' +
+          '<input id="workflowExistingSearch" type="search" autocomplete="off" placeholder="' +
+          escapeHTML(_t("workflow_search_placeholder")) +
+          '">' +
+          '<div id="workflowExistingSuggestions" class="ref-suggestions" hidden></div>' +
+          "</div>" +
+          "</div>"
+        : "";
+
+      var currentNode = {
+        id: documentId,
+        reference: currentDoc ? currentDoc.reference : (wf.current ? wf.current.reference : null),
+        sequenceNumber: currentDoc ? currentDoc.sequenceNumber : (wf.current ? wf.current.sequenceNumber : null),
+        title: currentDoc ? currentDoc.title : (wf.current ? wf.current.title : ""),
+        type: currentDoc ? currentDoc.type : (wf.current ? wf.current.type : "incoming"),
+        date: currentDoc ? currentDoc.date : (wf.current ? wf.current.date : ""),
+        departmentName: currentDoc && currentDoc.department ? currentDoc.department.name : (wf.current ? wf.current.departmentName : null)
+      };
+
+      var chainHtml =
+        '<div class="workflow-section">' +
+        '<h4 class="workflow-section-title">' + escapeHTML(_t("workflow_upstream")) + " (" + upstream.length + ")</h4>" +
+        (upstream.length
+          ? '<div class="workflow-chain">' +
+            upstream.map(function (n) { return renderWorkflowNodeCard(n, { canUnlink: canUnlink }); }).join("") +
+            "</div>"
+          : '<div class="workflow-empty-hint">—</div>') +
+        "</div>" +
+        '<div class="workflow-arrow" aria-hidden="true">↓</div>' +
+        '<div class="workflow-section">' +
+        '<h4 class="workflow-section-title">' + escapeHTML(_t("workflow_current")) + "</h4>" +
+        renderWorkflowNodeCard(currentNode, { isCurrent: true }) +
+        "</div>" +
+        '<div class="workflow-arrow" aria-hidden="true">↓</div>' +
+        '<div class="workflow-section">' +
+        '<h4 class="workflow-section-title">' + escapeHTML(_t("workflow_downstream")) + " (" + downstream.length + ")</h4>" +
+        (downstream.length
+          ? '<div class="workflow-chain">' +
+            downstream.map(function (n) { return renderWorkflowNodeCard(n, { canUnlink: canUnlink }); }).join("") +
+            "</div>"
+          : '<div class="workflow-empty-hint">' + escapeHTML(_t("workflow_empty")) + "</div>") +
+        "</div>";
+
+      container.innerHTML =
+        '<div class="workflow-toolbar">' +
+        '<div class="workflow-toolbar-actions">' + toolbarActions.join("") + "</div>" +
+        "</div>" +
+        linkBoxHtml +
+        chainHtml;
+
+      container.querySelectorAll("[data-workflow-open-id]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var targetId = btn.dataset.workflowOpenId;
+          if (targetId) openDocumentDetail(targetId);
+        });
+      });
+
+      container.querySelectorAll("[data-workflow-unlink]").forEach(function (btn) {
+        btn.addEventListener("click", async function () {
+          var linkId = btn.dataset.workflowUnlink;
+          if (!linkId) return;
+          var ok = await confirmDialog(_t("workflow_unlink_confirm"));
+          if (!ok) return;
+          try {
+            await api.del("/documents/" + documentId + "/links/" + encodeURIComponent(linkId));
+            toast(_t("workflow_unlinked_toast"));
+            container.dataset.loaded = "";
+            await loadDocumentWorkflow(documentId, container, currentDoc, deleted, true);
+          } catch (err) {
+            toast(errorMessage(err), "error");
+          }
+        });
+      });
+
+      var addFollowupBtn = el("workflowAddFollowupBtn");
+      if (addFollowupBtn) {
+        addFollowupBtn.addEventListener("click", function () {
+          hideModal("detailModal");
+          var suggestedType = currentNode.type === "incoming" ? "outgoing" : currentNode.type;
+          openDocumentForm("create", null, suggestedType, true, {
+            linkedParent: {
+              id: currentNode.id,
+              reference: currentNode.reference,
+              title: currentNode.title,
+              type: currentNode.type
+            }
+          });
+        });
+      }
+
+      var toggleLinkBtn = el("workflowToggleLinkBoxBtn");
+      var linkBox = el("workflowLinkBox");
+      if (toggleLinkBtn && linkBox) {
+        toggleLinkBtn.addEventListener("click", function () {
+          linkBox.hidden = !linkBox.hidden;
+          if (!linkBox.hidden && el("workflowExistingSearch")) {
+            el("workflowExistingSearch").focus();
+          }
+        });
+      }
+
+      var existingSearch = el("workflowExistingSearch");
+      var existingSuggestions = el("workflowExistingSuggestions");
+      if (existingSearch && existingSuggestions) {
+        var existingSeq = 0;
+        var runExistingSearch = debounce(async function () {
+          var q = existingSearch.value.trim();
+          if (!q) {
+            existingSuggestions.hidden = true;
+            existingSuggestions.innerHTML = "";
+            return;
+          }
+          var mySeq = ++existingSeq;
+          try {
+            var res = await api.get("/documents/link-candidates", { q: q, excludeId: documentId });
+            if (mySeq !== existingSeq) return;
+            var items = Array.isArray(res && res.items) ? res.items : [];
+            if (!items.length) {
+              existingSuggestions.hidden = true;
+              existingSuggestions.innerHTML = "";
+              return;
+            }
+            existingSuggestions.innerHTML = items
+              .map(function (item) {
+                return (
+                  '<button type="button" class="ref-suggestion-item ref-suggestion-btn" data-link-target-id="' +
+                  escapeHTML(item.id) +
+                  '">' +
+                  '<div class="ref-suggestion-top">' +
+                  '<span class="ref-suggestion-code">' +
+                  escapeHTML(item.reference || item.sequenceNumber || getTypeLabel(item.type)) +
+                  "</span>" +
+                  '<span class="ref-suggestion-meta">' +
+                  escapeHTML(getTypeLabel(item.type) + " — " + (item.date ? formatDate(item.date) : "—")) +
+                  "</span>" +
+                  "</div>" +
+                  '<div class="ref-suggestion-title">' + escapeHTML(item.title || "—") + "</div>" +
+                  "</button>"
+                );
+              })
+              .join("");
+            existingSuggestions.querySelectorAll("[data-link-target-id]").forEach(function (pickBtn) {
+              pickBtn.addEventListener("click", async function () {
+                var targetId = pickBtn.dataset.linkTargetId;
+                var dirEl = el("workflowLinkDirection");
+                var noteEl = el("workflowExistingRelationNote");
+                try {
+                  await api.post("/documents/" + documentId + "/links", {
+                    targetId: targetId,
+                    direction: dirEl ? dirEl.value : "next",
+                    relationNote: noteEl ? noteEl.value.trim() : ""
+                  });
+                  toast(_t("workflow_linked_toast"));
+                  container.dataset.loaded = "";
+                  await loadDocumentWorkflow(documentId, container, currentDoc, deleted, true);
+                } catch (err) {
+                  toast(errorMessage(err), "error");
+                }
+              });
+            });
+            existingSuggestions.hidden = false;
+          } catch (_) {
+            existingSuggestions.hidden = true;
+            existingSuggestions.innerHTML = "";
+          }
+        }, 220);
+        existingSearch.addEventListener("input", runExistingSearch);
+      }
+    } catch (err) {
+      renderError(container, errorMessage(err));
     }
   }
 
@@ -3681,6 +4072,7 @@
       var settingParts = [];
       if (d.uploadMaxMb !== undefined) settingParts.push("حد المرفقات: " + d.uploadMaxMb + " ميجابايت");
       if (d.systemName !== undefined) settingParts.push("اسم المنظومة: " + d.systemName);
+      if (d.systemSubtitle !== undefined) settingParts.push("العنوان الفرعي: " + d.systemSubtitle);
       if (d.defaultLanguage !== undefined) settingParts.push("اللغة الافتراضية: " + d.defaultLanguage);
       if (d.sessionTtlHours !== undefined) settingParts.push("مدة الجلسة: " + d.sessionTtlHours + " ساعة");
       if (d.supportTicketsEnabled !== undefined) {
@@ -3689,6 +4081,16 @@
       return settingParts.length
         ? "تعديل إعدادات النظام (" + settingParts.join(" — ") + ")"
         : "تعديل إعدادات النظام";
+    }
+    if (act === "document.linked") {
+      return "ربط معاملة في الدورة المستندية" + (d.relationNote ? " (" + d.relationNote + ")" : "");
+    }
+    if (act === "document.unlinked") {
+      return "فك ارتباط معاملة من الدورة المستندية";
+    }
+    if (act === "file_type.batch_updated") {
+      var exts = Array.isArray(d.extensions) ? d.extensions.join(", ") : "";
+      return "تحديث جماعي لصيغ الملفات (" + (d.action || "") + (exts ? ": " + exts : "") + ")";
     }
 
     if (act === "ticket.created") {
@@ -3782,6 +4184,7 @@
       var data = await api.get("/settings/public");
       if (data) {
         if (data.systemName) state.systemSettings.systemName = data.systemName;
+        if (data.systemSubtitle) state.systemSettings.systemSubtitle = data.systemSubtitle;
         if (data.defaultLanguage) state.systemSettings.defaultLanguage = data.defaultLanguage;
         if (window.I18N && window.I18N.applyDefaultLanguage && data.defaultLanguage) {
           window.I18N.applyDefaultLanguage(data.defaultLanguage);
@@ -3800,6 +4203,7 @@
       state.systemSettings = {
         uploadMaxMb: data.uploadMaxMb || 25,
         systemName: data.systemName || "هاتف ليبيا",
+        systemSubtitle: data.systemSubtitle || "الأرشيف الإلكتروني",
         defaultLanguage: data.defaultLanguage || "ar",
         sessionTtlHours: data.sessionTtlHours || 24,
         supportTicketsEnabled: data.supportTicketsEnabled !== false
@@ -3807,6 +4211,7 @@
       var sel = el("maxUploadSizeSelect");
       if (sel) sel.value = String(state.uploadMaxMb);
       if (el("settingSystemName")) el("settingSystemName").value = state.systemSettings.systemName;
+      if (el("settingSystemSubtitle")) el("settingSystemSubtitle").value = state.systemSettings.systemSubtitle;
       if (el("settingDefaultLanguage")) el("settingDefaultLanguage").value = state.systemSettings.defaultLanguage;
       if (el("settingSessionHours")) el("settingSessionHours").value = String(state.systemSettings.sessionTtlHours);
       if (el("settingSupportTicketsEnabled")) {
@@ -3841,16 +4246,18 @@
     var form = el("settingsForm");
     var submitBtn = form ? form.querySelector('button[type="submit"]') : null;
     var systemName = el("settingSystemName").value.trim();
+    var systemSubtitle = el("settingSystemSubtitle") ? el("settingSystemSubtitle").value.trim() : "الأرشيف الإلكتروني";
     var defaultLanguage = el("settingDefaultLanguage").value;
     var sessionTtlHours = parseInt(el("settingSessionHours").value, 10);
     var supportTicketsEnabled = el("settingSupportTicketsEnabled")
       ? Boolean(el("settingSupportTicketsEnabled").checked)
       : true;
-    if (!systemName) return;
+    if (!systemName || !systemSubtitle) return;
     if (submitBtn) setBusy(submitBtn, true, _t("saving"));
     try {
       var res = await api.patch("/settings", {
         systemName: systemName,
+        systemSubtitle: systemSubtitle,
         defaultLanguage: defaultLanguage,
         sessionTtlHours: sessionTtlHours,
         supportTicketsEnabled: supportTicketsEnabled
@@ -3858,6 +4265,7 @@
       state.systemSettings = {
         uploadMaxMb: res.uploadMaxMb || state.uploadMaxMb,
         systemName: res.systemName || systemName,
+        systemSubtitle: res.systemSubtitle || systemSubtitle,
         defaultLanguage: res.defaultLanguage || defaultLanguage,
         sessionTtlHours: res.sessionTtlHours || sessionTtlHours,
         supportTicketsEnabled: res.supportTicketsEnabled !== false
@@ -4325,6 +4733,10 @@
     try {
       var data = await api.get("/settings/file-types");
       state.fileTypes = data.items || [];
+      var existing = new Set(state.fileTypes.map(function (f) { return f.extension; }));
+      state.selectedFileTypeExts.forEach(function (ext) {
+        if (!existing.has(ext)) state.selectedFileTypeExts.delete(ext);
+      });
       renderFileTypesTable();
     } catch (error) {
       renderError(container, errorMessage(error));
@@ -4345,6 +4757,17 @@
       case "archive": return "🗜️";
       case "data": return "💾";
       default: return "📁";
+    }
+  }
+
+  function updateFileTypesBatchBar() {
+    var bar = el("fileTypesBatchBar");
+    var countEl = el("fileTypesSelectedCount");
+    if (!bar) return;
+    var count = state.selectedFileTypeExts.size;
+    bar.hidden = count === 0;
+    if (countEl) {
+      countEl.textContent = _t("file_types_selected_count", { count: count });
     }
   }
 
@@ -4369,10 +4792,14 @@
 
     if (!filtered.length) {
       renderEmpty(container, _t("no_results_found"));
+      updateFileTypesBatchBar();
       return;
     }
 
     var isEn = window.I18N && window.I18N.getLanguage() === "en";
+    var allSelected = filtered.every(function (item) {
+      return state.selectedFileTypeExts.has(item.extension);
+    });
     var headers = [
       _t("col_extension"),
       _t("col_description"),
@@ -4391,6 +4818,7 @@
         var deleteLabel = isEn ? "Delete" : "حذف";
         var statusLabel = item.isEnabled ? _t("active") : _t("disabled");
         var statusBadgeClass = item.isEnabled ? "badge-active" : "badge-inactive";
+        var isChecked = state.selectedFileTypeExts.has(item.extension) ? " checked" : "";
 
         var actions = [
           '<button type="button" class="small-button" data-file-type-action="toggle" data-ext="' +
@@ -4407,6 +4835,9 @@
 
         return (
           "<tr>" +
+          '<td class="col-select"><input type="checkbox" class="file-type-select-checkbox" data-ft-ext="' +
+            escapeHTML(item.extension) +
+            '" aria-label="select_' + escapeHTML(item.extension) + '"' + isChecked + "></td>" +
           '<td><span class="ext-badge">.' + escapeHTML(item.extension) + "</span></td>" +
           "<td>" + escapeHTML(desc) + "</td>" +
           '<td><span class="cat-badge">' + getCategoryIcon(item.category) + " " + escapeHTML(getCategoryLabel(item.category)) + "</span></td>" +
@@ -4420,10 +4851,32 @@
 
     container.innerHTML =
       '<div class="table-wrap"><table><thead><tr>' +
+      '<th class="col-select"><input type="checkbox" id="selectAllFileTypes" class="table-select-all" aria-label="select_all_file_types"' +
+      (allSelected ? " checked" : "") +
+      "></th>" +
       headers.map(function (h) { return "<th>" + escapeHTML(h) + "</th>"; }).join("") +
       "</tr></thead><tbody>" +
       rows +
       "</tbody></table></div>";
+    updateFileTypesBatchBar();
+  }
+
+  async function runFileTypesBatch(action) {
+    var extensions = Array.from(state.selectedFileTypeExts);
+    if (!extensions.length) return;
+    if (action === "delete") {
+      var confirmed = await confirmDialog(_t("file_types_batch_delete_confirm", { count: extensions.length }));
+      if (!confirmed) return;
+    }
+    try {
+      await api.post("/settings/file-types/batch", { extensions: extensions, action: action });
+      state.selectedFileTypeExts.clear();
+      toast(_t("file_types_batch_done"));
+      await loadSettingsFileTypes();
+      await loadActiveFileTypes();
+    } catch (err) {
+      toast(errorMessage(err), "error");
+    }
   }
 
   async function handleFileTypeAction(button) {
@@ -5373,9 +5826,27 @@
       });
     }
     if (el("referenceSuggestions")) {
-      el("referenceSuggestions").addEventListener("click", function () {
+      el("referenceSuggestions").addEventListener("click", function (event) {
+        var btn = event.target.closest("[data-ref-doc-id]");
         hideReferenceSuggestions();
+        if (btn && btn.dataset.refDocId) {
+          openDocumentDetail(btn.dataset.refDocId);
+        }
       });
+    }
+    if (el("referenceSimilarityWarning")) {
+      el("referenceSimilarityWarning").addEventListener("click", function () {
+        var docId = el("referenceSimilarityWarning").dataset.refDocId;
+        if (docId) openDocumentDetail(docId);
+      });
+    }
+    if (el("workflowParentSearch")) {
+      el("workflowParentSearch").addEventListener(
+        "input",
+        debounce(function () {
+          lookupWorkflowParentCandidates(el("workflowParentSearch").value);
+        }, 220)
+      );
     }
     if (el("senderEditButton")) {
       el("senderEditButton").addEventListener("click", handleSenderUnlock);
@@ -5388,6 +5859,49 @@
       el("chooseFilesButton").addEventListener("click", function () {
         var att = el("attachmentInput");
         if (att && !att.disabled) att.click();
+      });
+    }
+    if (el("scanAttachmentBtn")) {
+      el("scanAttachmentBtn").addEventListener("click", openScanModal);
+    }
+    if (el("closeScanModal")) {
+      el("closeScanModal").addEventListener("click", closeScanModal);
+    }
+    if (el("cancelScanModalBtn")) {
+      el("cancelScanModalBtn").addEventListener("click", closeScanModal);
+    }
+    if (el("scanRetryBridgeBtn")) {
+      el("scanRetryBridgeBtn").addEventListener("click", checkScanBridge);
+    }
+    if (el("scanCapturePageBtn")) {
+      el("scanCapturePageBtn").addEventListener("click", captureScanPage);
+    }
+    if (el("scanAttachPdfBtn")) {
+      el("scanAttachPdfBtn").addEventListener("click", attachScannedPagesAsPdf);
+    }
+    if (el("scanPagesGrid")) {
+      el("scanPagesGrid").addEventListener("click", function (event) {
+        var rmBtn = event.target.closest("[data-scan-remove-idx]");
+        if (rmBtn) {
+          var idx = parseInt(rmBtn.dataset.scanRemoveIdx, 10);
+          if (!isNaN(idx)) {
+            state.scannedPages.splice(idx, 1);
+            renderScanPages();
+          }
+          return;
+        }
+        var mvBtn = event.target.closest("[data-scan-move]");
+        if (mvBtn) {
+          var fromIdx = parseInt(mvBtn.dataset.scanIdx, 10);
+          var dir = mvBtn.dataset.scanMove === "up" ? -1 : 1;
+          var toIdx = fromIdx + dir;
+          if (toIdx >= 0 && toIdx < state.scannedPages.length) {
+            var tmp = state.scannedPages[fromIdx];
+            state.scannedPages[fromIdx] = state.scannedPages[toIdx];
+            state.scannedPages[toIdx] = tmp;
+            renderScanPages();
+          }
+        }
       });
     }
     el("attachmentInput").addEventListener("change", handleAttachmentSelection);
@@ -5482,6 +5996,52 @@
       el("fileTypesTable").addEventListener("click", function (event) {
         var btn = event.target.closest("[data-file-type-action]");
         if (btn) handleFileTypeAction(btn);
+      });
+      el("fileTypesTable").addEventListener("change", function (event) {
+        var target = event.target;
+        if (!target) return;
+        if (target.id === "selectAllFileTypes") {
+          var checkboxes = el("fileTypesTable").querySelectorAll(".file-type-select-checkbox");
+          checkboxes.forEach(function (cb) {
+            var ext = cb.dataset.ftExt;
+            if (!ext) return;
+            cb.checked = target.checked;
+            if (target.checked) state.selectedFileTypeExts.add(ext);
+            else state.selectedFileTypeExts.delete(ext);
+          });
+          updateFileTypesBatchBar();
+          return;
+        }
+        if (target.classList.contains("file-type-select-checkbox")) {
+          var ftExt = target.dataset.ftExt;
+          if (ftExt) {
+            if (target.checked) state.selectedFileTypeExts.add(ftExt);
+            else state.selectedFileTypeExts.delete(ftExt);
+            var allBoxes = Array.prototype.slice.call(
+              el("fileTypesTable").querySelectorAll(".file-type-select-checkbox")
+            );
+            var selectAllBox = el("selectAllFileTypes");
+            if (selectAllBox && allBoxes.length) {
+              selectAllBox.checked = allBoxes.every(function (cb) { return cb.checked; });
+            }
+            updateFileTypesBatchBar();
+          }
+        }
+      });
+    }
+    if (el("ftBatchEnableBtn")) {
+      el("ftBatchEnableBtn").addEventListener("click", function () { runFileTypesBatch("enable"); });
+    }
+    if (el("ftBatchDisableBtn")) {
+      el("ftBatchDisableBtn").addEventListener("click", function () { runFileTypesBatch("disable"); });
+    }
+    if (el("ftBatchDeleteBtn")) {
+      el("ftBatchDeleteBtn").addEventListener("click", function () { runFileTypesBatch("delete"); });
+    }
+    if (el("ftBatchClearBtn")) {
+      el("ftBatchClearBtn").addEventListener("click", function () {
+        state.selectedFileTypeExts.clear();
+        renderFileTypesTable();
       });
     }
 
@@ -6034,6 +6594,293 @@
     } catch (error) {
       toast(errorMessage(error), "error");
     }
+  }
+
+  /* ========================================================================
+     الماسح الضوئي (Windows WIA Local Bridge -> PDF)
+     ======================================================================== */
+  var SCAN_BRIDGE_URL = "http://127.0.0.1:17920";
+
+  function openScanModal() {
+    state.scannedPages = [];
+    renderScanPages();
+    showModal("scanModal");
+    checkScanBridge();
+  }
+
+  function closeScanModal() {
+    hideModal("scanModal");
+  }
+
+  async function checkScanBridge() {
+    var statusEl = el("scanBridgeStatus");
+    var setupBox = el("scanBridgeSetupBox");
+    var controlsBox = el("scanControlsBox");
+    var selectEl = el("scanDeviceSelect");
+    var captureBtn = el("scanCapturePageBtn");
+    if (statusEl) statusEl.textContent = _t("scan_checking");
+    if (setupBox) setupBox.hidden = true;
+    if (controlsBox) controlsBox.hidden = true;
+    try {
+      var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+      var timer = controller ? setTimeout(function () { controller.abort(); }, 3500) : null;
+      var res = await fetch(SCAN_BRIDGE_URL + "/scanners", {
+        method: "GET",
+        signal: controller ? controller.signal : undefined
+      });
+      if (timer) clearTimeout(timer);
+      if (!res.ok) throw new Error("bridge_error");
+      var data = await res.json();
+      var scanners = Array.isArray(data && data.scanners) ? data.scanners : [];
+      if (!scanners.length) {
+        if (statusEl) statusEl.textContent = _t("scan_no_devices");
+        if (setupBox) setupBox.hidden = false;
+        if (controlsBox) controlsBox.hidden = true;
+        return;
+      }
+      if (statusEl) {
+        statusEl.textContent = _t("scan_ready") + " (" + scanners.length + ")";
+      }
+      if (selectEl) {
+        selectEl.innerHTML = scanners
+          .map(function (s) {
+            return '<option value="' + escapeHTML(s.id || s.name) + '">' + escapeHTML(s.name || s.id) + "</option>";
+          })
+          .join("");
+      }
+      if (setupBox) setupBox.hidden = true;
+      if (controlsBox) controlsBox.hidden = false;
+      if (captureBtn) captureBtn.disabled = false;
+    } catch (_) {
+      if (statusEl) statusEl.textContent = _t("scan_not_running");
+      if (setupBox) setupBox.hidden = false;
+      if (controlsBox) controlsBox.hidden = true;
+    }
+  }
+
+  async function captureScanPage() {
+    var btn = el("scanCapturePageBtn");
+    var deviceId = el("scanDeviceSelect") ? el("scanDeviceSelect").value : "";
+    var dpi = parseInt(el("scanDpiSelect") ? el("scanDpiSelect").value : "150", 10) || 150;
+    var colorMode = el("scanColorSelect") ? el("scanColorSelect").value : "color";
+    var feeder = Boolean(el("scanFeederCheckbox") && el("scanFeederCheckbox").checked);
+    if (!deviceId) return;
+    if (btn) setBusy(btn, true, _t("scan_capturing"));
+    try {
+      var res = await fetch(SCAN_BRIDGE_URL + "/scan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deviceId: deviceId, dpi: dpi, color: colorMode, feeder: feeder })
+      });
+      var data = await res.json();
+      if (!res.ok) {
+        throw new Error((data && data.message) || "فشل المسح الضوئي.");
+      }
+      var pages = Array.isArray(data && data.pages) ? data.pages : [];
+      pages.forEach(function (b64) {
+        if (typeof b64 === "string" && b64.length > 0) {
+          state.scannedPages.push({ base64: b64, dataUrl: "data:image/jpeg;base64," + b64 });
+        }
+      });
+      renderScanPages();
+      if (pages.length) {
+        toast("تم مسح " + pages.length + " صفحة بنجاح.");
+      }
+    } catch (err) {
+      toast((err && err.message) || "تعذّر المسح الضوئي. تأكد من تشغيل الجسر ومن جاهزية الماسح.", "error");
+    } finally {
+      if (btn) setBusy(btn, false);
+    }
+  }
+
+  function renderScanPages() {
+    var section = el("scanPreviewSection");
+    var grid = el("scanPagesGrid");
+    var titleEl = el("scanPagesTitle");
+    var attachBtn = el("scanAttachPdfBtn");
+    var count = state.scannedPages.length;
+    if (attachBtn) attachBtn.disabled = count === 0;
+    if (!section || !grid) return;
+    if (!count) {
+      section.hidden = true;
+      grid.innerHTML = "";
+      return;
+    }
+    section.hidden = false;
+    if (titleEl) titleEl.textContent = _t("scan_pages_title", { count: count });
+    grid.innerHTML = state.scannedPages
+      .map(function (page, idx) {
+        return (
+          '<div class="scan-page-card">' +
+          '<img src="' + page.dataUrl + '" alt="Page ' + (idx + 1) + '">' +
+          '<div class="scan-page-footer">' +
+          "<span>" + escapeHTML(String(idx + 1)) + "</span>" +
+          '<div class="scan-page-actions">' +
+          '<button type="button" class="small-button" data-scan-move="up" data-scan-idx="' + idx + '"' + (idx === 0 ? " disabled" : "") + ">↑</button>" +
+          '<button type="button" class="small-button" data-scan-move="down" data-scan-idx="' + idx + '"' + (idx === count - 1 ? " disabled" : "") + ">↓</button>" +
+          '<button type="button" class="small-button delete-button" data-scan-remove-idx="' + idx + '">✕</button>' +
+          "</div></div></div>"
+        );
+      })
+      .join("");
+  }
+
+  function parseJpegDimensions(bytes) {
+    var i = 2;
+    while (i + 9 < bytes.length) {
+      if (bytes[i] !== 0xff) break;
+      var marker = bytes[i + 1];
+      if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
+        return {
+          height: (bytes[i + 5] << 8) | bytes[i + 6],
+          width: (bytes[i + 7] << 8) | bytes[i + 8]
+        };
+      }
+      if (marker === 0xd9 || marker === 0xda) break;
+      var segLen = (bytes[i + 2] << 8) | bytes[i + 3];
+      if (segLen < 2) break;
+      i += 2 + segLen;
+    }
+    return { width: 1240, height: 1754 };
+  }
+
+  function buildPdfFromJpegBase64Pages(pages) {
+    var encoder = new TextEncoder();
+    var parts = [];
+    var byteLen = 0;
+    var offsets = [0];
+
+    function pushStr(str) {
+      var u8 = encoder.encode(str);
+      parts.push(u8);
+      byteLen += u8.length;
+    }
+    function pushBytes(u8) {
+      parts.push(u8);
+      byteLen += u8.length;
+    }
+
+    pushStr("%PDF-1.4\n");
+    pushBytes(new Uint8Array([0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a]));
+    var pageObjIds = [];
+    var nextId = 3;
+
+    var decoded = pages.map(function (page) {
+      var bin = atob(page.base64);
+      var bytes = new Uint8Array(bin.length);
+      for (var j = 0; j < bin.length; j += 1) bytes[j] = bin.charCodeAt(j);
+      var dims = parseJpegDimensions(bytes);
+      var isLand = dims.width > dims.height;
+      var pageW = isLand ? 841.89 : 595.28;
+      var pageH = isLand ? 595.28 : 841.89;
+      var scale = Math.min(pageW / dims.width, pageH / dims.height);
+      var drawW = dims.width * scale;
+      var drawH = dims.height * scale;
+      var x = (pageW - drawW) / 2;
+      var y = (pageH - drawH) / 2;
+      var pId = nextId++;
+      var cId = nextId++;
+      var iId = nextId++;
+      pageObjIds.push(pId);
+      return {
+        bytes: bytes,
+        pxW: dims.width,
+        pxH: dims.height,
+        pageW: pageW.toFixed(2),
+        pageH: pageH.toFixed(2),
+        drawW: drawW.toFixed(2),
+        drawH: drawH.toFixed(2),
+        x: x.toFixed(2),
+        y: y.toFixed(2),
+        pId: pId,
+        cId: cId,
+        iId: iId
+      };
+    });
+
+    offsets[1] = byteLen;
+    pushStr("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+
+    offsets[2] = byteLen;
+    pushStr(
+      "2 0 obj\n<< /Type /Pages /Kids [" +
+        pageObjIds.map(function (id) { return id + " 0 R"; }).join(" ") +
+        "] /Count " +
+        decoded.length +
+        " >>\nendobj\n"
+    );
+
+    decoded.forEach(function (p, idx) {
+      var imName = "/Im" + (idx + 1);
+      var contentStr = "q " + p.drawW + " 0 0 " + p.drawH + " " + p.x + " " + p.y + " cm " + imName + " Do Q\n";
+      var contentBytes = encoder.encode(contentStr);
+
+      offsets[p.pId] = byteLen;
+      pushStr(
+        p.pId +
+          " 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " +
+          p.pageW +
+          " " +
+          p.pageH +
+          "] /Resources << /XObject << " +
+          imName +
+          " " +
+          p.iId +
+          " 0 R >> >> /Contents " +
+          p.cId +
+          " 0 R >>\nendobj\n"
+      );
+
+      offsets[p.cId] = byteLen;
+      pushStr(p.cId + " 0 obj\n<< /Length " + contentBytes.length + " >>\nstream\n");
+      pushBytes(contentBytes);
+      pushStr("\nendstream\nendobj\n");
+
+      offsets[p.iId] = byteLen;
+      pushStr(
+        p.iId +
+          " 0 obj\n<< /Type /XObject /Subtype /Image /Width " +
+          p.pxW +
+          " /Height " +
+          p.pxH +
+          " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length " +
+          p.bytes.length +
+          " >>\nstream\n"
+      );
+      pushBytes(p.bytes);
+      pushStr("\nendstream\nendobj\n");
+    });
+
+    var xrefOffset = byteLen;
+    var totalObjs = nextId;
+    pushStr("xref\n0 " + totalObjs + "\n");
+    pushStr("0000000000 65535 f \n");
+    for (var k = 1; k < totalObjs; k += 1) {
+      var offStr = String(offsets[k] || 0).padStart(10, "0");
+      pushStr(offStr + " 00000 n \n");
+    }
+    pushStr(
+      "trailer\n<< /Size " + totalObjs + " /Root 1 0 R >>\nstartxref\n" + xrefOffset + "\n%%EOF"
+    );
+
+    var out = new Uint8Array(byteLen);
+    var pos = 0;
+    for (var n = 0; n < parts.length; n += 1) {
+      out.set(parts[n], pos);
+      pos += parts[n].length;
+    }
+    return out;
+  }
+
+  async function attachScannedPagesAsPdf() {
+    if (!state.scannedPages.length) return;
+    var pdfBytes = buildPdfFromJpegBase64Pages(state.scannedPages);
+    var stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "");
+    var fileName = "scan_" + stamp + ".pdf";
+    var pdfFile = new File([pdfBytes], fileName, { type: "application/pdf" });
+    await addPendingFiles([pdfFile]);
+    closeScanModal();
+    toast(_t("scan_attached_toast"));
   }
 
   function checkUrlHash() {
