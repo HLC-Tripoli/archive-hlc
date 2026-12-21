@@ -490,7 +490,15 @@ test('POST /files/:id/restore restores archived file as a new independent active
   assert.equal(up1.statusCode, 201, up1.body);
   const oldFileId = (up1.json() as { file: { id: string } }).file.id;
 
-  const rep = await replaceFile(oldFileId, 'memo-v2.pdf', 'application/pdf', bytesV2);
+  const repFixture = multipartFixture({
+    filename: 'memo-v2.pdf',
+    contentType: 'application/pdf',
+    content: bytesV2,
+  });
+  const rep = await apiRequest(context.app, employeeClient, 'POST', `/files/${oldFileId}/replace`, {
+    payload: repFixture.payload,
+    headers: repFixture.headers,
+  });
   assert.equal(rep.statusCode, 201, rep.body);
   const activeV2Id = (rep.json() as { file: { id: string } }).file.id;
 
@@ -498,7 +506,6 @@ test('POST /files/:id/restore restores archived file as a new independent active
   await createTestUser(context.pool, {
     username: 'file-restore-viewer',
     role: 'employee',
-    departmentId: defaultDepartmentId,
     permissions: ['view', 'attach_view'],
   });
   const viewerClient = await loginClient(context.app, 'file-restore-viewer');
