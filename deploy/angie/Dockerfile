@@ -2,7 +2,7 @@
 # صورة الواجهة: Angie الرسمي (docker.angie.software/angie)
 # يقدّم الملفات الثابتة (HTML/CSS/JS) ويوكّل /api/ إلى خدمة Fastify الداخلية.
 # =============================================================================
-FROM docker.angie.software/angie:1.12.4-alpine
+FROM docker.angie.software/angie:1.12.7-alpine
 
 # وسوم OCI الوصفية: يمرّرها سير عمل GitHub Actions عبر build-args (قيم افتراضية فارغة
 # للبناء المحلي). مصدر الحزمة (source) يربط صورة GHCR بالمستودع تلقائياً.
