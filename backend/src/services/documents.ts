@@ -196,6 +196,28 @@ const LIST_SELECT = `
     LEFT JOIN users creator ON creator.id = doc.created_by
     LEFT JOIN users updater ON updater.id = doc.updated_by`;
 
+const DOCUMENT_TYPE_SEARCH_KEYWORDS: ReadonlyArray<{ type: DocumentTypeDb; terms: readonly string[] }> = [
+  { type: 'incoming', terms: ['incoming', 'وارد', 'الوارد'] },
+  { type: 'outgoing', terms: ['outgoing', 'صادر', 'الصادر'] },
+  { type: 'other', terms: ['other', 'أخرى', 'اخرى', 'مراسلة أخرى', 'مراسلات أخرى'] },
+  { type: 'minutes', terms: ['minutes', 'محضر', 'محاضر'] },
+  { type: 'proposal', terms: ['proposal', 'مقترح', 'مقترحات'] },
+  { type: 'report', terms: ['report', 'تقرير', 'تقارير'] },
+  { type: 'other_attachments', terms: ['other_attachments', 'مرفقات أخرى', 'مرفقات اخرى', 'attachments'] },
+];
+
+export function matchingDocumentTypesForQuery(query: string): DocumentTypeDb[] {
+  const q = query.trim().toLowerCase();
+  if (q.length < 3) return [];
+  const matches: DocumentTypeDb[] = [];
+  for (const entry of DOCUMENT_TYPE_SEARCH_KEYWORDS) {
+    if (entry.terms.some((term) => term.toLowerCase().includes(q) || q === term.toLowerCase())) {
+      matches.push(entry.type);
+    }
+  }
+  return matches;
+}
+
 export async function listDocuments(
   pool: Pool,
   filters: DocumentListFilters,
@@ -219,15 +241,49 @@ export async function listDocuments(
     conditions.push('doc.deleted_at IS NULL');
   }
   if (filters.q) {
-    const pattern = addParam(containsPattern(filters.q.toLowerCase()));
-    conditions.push(
-      `(lower(doc.reference) LIKE ${pattern} ESCAPE '\\' OR lower(doc.sequence_number) LIKE ${pattern} ESCAPE '\\' ` +
-        `OR lower(doc.title) LIKE ${pattern} ESCAPE '\\' ` +
-        `OR lower(doc.sender) LIKE ${pattern} ESCAPE '\\' OR lower(doc.recipient) LIKE ${pattern} ESCAPE '\\' ` +
-        `OR lower(doc.delivered_to) LIKE ${pattern} ESCAPE '\\' ` +
-        `OR doc.notes ILIKE ${pattern} ESCAPE '\\' ` +
-        `OR dep.name ILIKE ${pattern} ESCAPE '\\')`,
-    );
+    const trimmedQ = filters.q.trim();
+    const pattern = addParam(containsPattern(trimmedQ.toLowerCase()));
+    const normKey = normalizeReferenceKey(trimmedQ);
+    const orClauses: string[] = [
+      `lower(doc.reference) LIKE ${pattern} ESCAPE '\\'`,
+      `lower(doc.sequence_number) LIKE ${pattern} ESCAPE '\\'`,
+      `lower(doc.title) LIKE ${pattern} ESCAPE '\\'`,
+      `lower(doc.sender) LIKE ${pattern} ESCAPE '\\'`,
+      `lower(doc.recipient) LIKE ${pattern} ESCAPE '\\'`,
+      `lower(doc.delivered_to) LIKE ${pattern} ESCAPE '\\'`,
+      `doc.notes ILIKE ${pattern} ESCAPE '\\'`,
+      `dep.name ILIKE ${pattern} ESCAPE '\\'`,
+      `creator.display_name ILIKE ${pattern} ESCAPE '\\'`,
+      `lower(creator.username) LIKE ${pattern} ESCAPE '\\'`,
+      `updater.display_name ILIKE ${pattern} ESCAPE '\\'`,
+      `lower(updater.username) LIKE ${pattern} ESCAPE '\\'`,
+      `to_char(doc.transaction_date, 'YYYY-MM-DD') LIKE ${pattern} ESCAPE '\\'`,
+      `to_char(doc.transaction_date, 'DD/MM/YYYY') LIKE ${pattern} ESCAPE '\\'`,
+      `EXISTS (
+         SELECT 1
+           FROM document_files sf
+           LEFT JOIN users su ON su.id = sf.uploaded_by
+          WHERE sf.document_id = doc.id
+            AND sf.archived_at IS NULL
+            AND (
+              sf.original_name ILIKE ${pattern} ESCAPE '\\'
+              OR su.display_name ILIKE ${pattern} ESCAPE '\\'
+              OR lower(su.username) LIKE ${pattern} ESCAPE '\\'
+            )
+       )`,
+    ];
+    if (normKey.length > 0) {
+      const normPattern = addParam(containsPattern(normKey));
+      orClauses.push(
+        `regexp_replace(lower(doc.reference), '[./\\s_-]+', '', 'g') LIKE ${normPattern} ESCAPE '\\'`,
+        `regexp_replace(lower(doc.sequence_number), '[./\\s_-]+', '', 'g') LIKE ${normPattern} ESCAPE '\\'`,
+      );
+    }
+    const matchedTypes = matchingDocumentTypesForQuery(trimmedQ);
+    if (matchedTypes.length > 0) {
+      orClauses.push(`doc.doc_type::text = ANY(${addParam(matchedTypes)})`);
+    }
+    conditions.push(`(${orClauses.join(' OR ')})`);
   }
   if (filters.allowedTypes) {
     conditions.push(`doc.doc_type = ANY(${addParam(filters.allowedTypes)})`);
@@ -249,6 +305,8 @@ export async function listDocuments(
     `SELECT count(*)::int AS total
        FROM documents doc
        LEFT JOIN departments dep ON dep.id = doc.department_id
+       LEFT JOIN users creator ON creator.id = doc.created_by
+       LEFT JOIN users updater ON updater.id = doc.updated_by
        ${where}`,
     params,
   );
@@ -393,6 +451,8 @@ export interface DocumentFieldChange {
   field: string;
   before: string | null;
   after: string | null;
+  beforeId?: string | null;
+  afterId?: string | null;
 }
 
 export type DocumentUpdateResult =
@@ -466,6 +526,8 @@ export async function updateDocument(
 
     let beforeNorm: string | null;
     let afterNorm: string | null;
+    let beforeId: string | null | undefined;
+    let afterId: string | null | undefined;
     let isChanged = false;
 
     if (key === 'departmentId') {
@@ -473,6 +535,8 @@ export async function updateDocument(
       const nextId = (value as string | null) ?? null;
       isChanged = currentId !== nextId;
       if (!isChanged) continue;
+      beforeId = currentId;
+      afterId = nextId;
       beforeNorm = existingRow.department_name ?? null;
       if (nextId) {
         const depRes = await db.query<{ name: string }>('SELECT name FROM departments WHERE id = $1', [nextId]);
@@ -508,7 +572,13 @@ export async function updateDocument(
     params.push(value);
     sets.push(`${PATCH_COLUMNS[key]} = $${params.length}`);
     changedFields.push(key);
-    changes.push({ field: key, before: beforeNorm, after: afterNorm });
+    changes.push({
+      field: key,
+      before: beforeNorm,
+      after: afterNorm,
+      ...(beforeId !== undefined ? { beforeId } : {}),
+      ...(afterId !== undefined ? { afterId } : {}),
+    });
   }
 
   if (sets.length === 0) return { status: 'updated', changedFields, changes };
@@ -582,7 +652,7 @@ export async function getDocumentHistory(
            OR (
              a.entity_type = 'document_file'
              AND a.details->>'documentId' = $1
-             AND a.action IN ('file.uploaded', 'file.replaced', 'file.archived', 'file.deleted', 'file.purged')
+             AND a.action IN ('file.uploaded', 'file.replaced', 'file.archived', 'file.deleted', 'file.purged', 'file.restored')
            )
         ORDER BY a.created_at DESC, a.id DESC
         LIMIT 200`,
@@ -601,6 +671,42 @@ export async function getDocumentHistory(
       createdAt: row.created_at,
     })),
     archivedFiles,
+  };
+}
+
+export async function getDocumentHistoryEventById(
+  db: Queryable,
+  documentId: string,
+  auditId: string,
+): Promise<DocumentHistoryEvent | null> {
+  const { rows } = await db.query<{
+    id: string;
+    action: string;
+    actor_username: string | null;
+    actor_display_name: string | null;
+    details: unknown;
+    created_at: Date;
+  }>(
+    `SELECT a.id, a.action, a.actor_username, u.display_name AS actor_display_name,
+            a.details, a.created_at
+       FROM audit_log a
+       LEFT JOIN users u ON u.id = a.actor_user_id
+      WHERE a.id = $1::bigint
+        AND a.entity_type = 'document'
+        AND a.entity_id = $2
+        AND a.action IN ('document.updated', 'document.edit_restored')
+      LIMIT 1`,
+    [auditId, documentId],
+  );
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    id: row.id,
+    action: row.action,
+    actorUsername: row.actor_username,
+    actorDisplayName: row.actor_display_name,
+    details: row.details,
+    createdAt: row.created_at,
   };
 }
 

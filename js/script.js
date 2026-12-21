@@ -77,6 +77,7 @@
     "auth.password.changed": "action_password_changed",
     "document.created": "action_document_created",
     "document.updated": "action_document_updated",
+    "document.edit_restored": "action_document_edit_restored",
     "document.deleted": "action_document_deleted",
     "document.restored": "action_document_restored",
     "file.uploaded": "action_file_uploaded",
@@ -85,6 +86,7 @@
     "file.deleted": "action_file_deleted",
     "file.archived": "action_file_archived",
     "file.replaced": "action_file_replaced",
+    "file.restored": "action_file_restored",
     "file.purged": "action_file_purged",
     "user.created": "action_user_created",
     "user.updated": "action_user_updated",
@@ -103,6 +105,7 @@
     "auth.password.changed": "تغيير كلمة المرور",
     "document.created": "تسجيل معاملة",
     "document.updated": "تعديل معاملة",
+    "document.edit_restored": "استعادة تعديل سابق",
     "document.linked": "ربط في الدورة المستندية",
     "document.unlinked": "فك ربط الدورة المستندية",
     "file_type.batch_updated": "تحديث صيغ الملفات",
@@ -114,6 +117,7 @@
     "file.deleted": "حذف مرفق",
     "file.archived": "أرشفة مرفق",
     "file.replaced": "استبدال مرفق",
+    "file.restored": "استعادة مرفق",
     "file.purged": "حذف مرفق نهائياً",
     "user.created": "إنشاء مستخدم",
     "user.updated": "تعديل مستخدم",
@@ -2741,6 +2745,48 @@
     }
   }
 
+  async function restoreArchivedFileAction(fileId, documentId) {
+    if (!isAdmin() && !hasPermission("attach_upload")) return;
+    var confirmed = await confirmDialog(_t("confirm_restore_file"));
+    if (!confirmed) return;
+    try {
+      await api.post("/files/" + encodeURIComponent(fileId) + "/restore", {});
+      toast(_t("file_restored_success"));
+      var targetDocId = documentId || state.detailDocumentId;
+      if (targetDocId && state.detailDocumentId === targetDocId) {
+        await openDocumentDetail(targetDocId, { activeTab: "history" });
+      }
+      refreshDocumentsAndStats();
+    } catch (error) {
+      toast(errorMessage(error), "error");
+    }
+  }
+
+  async function restoreDocumentEditAction(documentId, auditId, target) {
+    if (!isAdmin() && !hasPermission("edit")) return;
+    var mode = target === "after" ? "after" : "before";
+    var promptKey = mode === "after" ? "confirm_restore_edit_after" : "confirm_restore_edit_before";
+    var confirmed = await confirmDialog(_t(promptKey));
+    if (!confirmed) return;
+    try {
+      var res = await api.post(
+        "/documents/" + encodeURIComponent(documentId) + "/history/" + encodeURIComponent(auditId) + "/restore",
+        { target: mode }
+      );
+      if (res && res.status === "no_change") {
+        toast(_t("edit_restore_no_change"), "info");
+      } else {
+        toast(_t("edit_restored_success"));
+      }
+      if (state.detailDocumentId === documentId) {
+        await openDocumentDetail(documentId, { activeTab: "history" });
+      }
+      refreshDocumentsAndStats();
+    } catch (error) {
+      toast(errorMessage(error), "error");
+    }
+  }
+
   async function openDirectDocumentPreview(docId) {
     if (!isAdmin() && !hasPermission("attach_view")) {
       toast(window.I18N && window.I18N.getLanguage() === "en" ? "You do not have permission to view attachments." : "ليس لديك صلاحية عرض المرفقات.", "error");
@@ -2897,7 +2943,11 @@
   function renderHistoryEventDetails(ev) {
     var details = ev && ev.details ? ev.details : null;
     if (!details) return "";
-    if (ev.action === "document.updated" && Array.isArray(details.changes) && details.changes.length) {
+    if (
+      (ev.action === "document.updated" || ev.action === "document.edit_restored") &&
+      Array.isArray(details.changes) &&
+      details.changes.length
+    ) {
       var rows = details.changes
         .map(function (change) {
           var label = getHistoryFieldLabel(change.field);
@@ -2919,14 +2969,40 @@
     var fileNoteParts = [];
     if (details.previousName && details.newName) {
       fileNoteParts.push(details.previousName + " → " + details.newName);
-    } else if (details.originalName || details.filename) {
-      fileNoteParts.push(details.originalName || details.filename);
+    } else if (details.originalName || details.filename || details.name) {
+      fileNoteParts.push(details.originalName || details.filename || details.name);
     }
     if (!fileNoteParts.length) return "";
     return '<div class="history-event-note">' + escapeHTML(fileNoteParts.join(" — ")) + "</div>";
   }
 
-  function renderArchivedFileActions(file, documentId) {
+  function renderHistoryEventActions(ev, documentId, docDeleted) {
+    if (docDeleted) return "";
+    if (!isAdmin() && !hasPermission("edit")) return "";
+    var isEditableEvent = ev.action === "document.updated" || ev.action === "document.edit_restored";
+    var hasChanges = ev && ev.details && Array.isArray(ev.details.changes) && ev.details.changes.length > 0;
+    if (!isEditableEvent || !hasChanges) return "";
+    return (
+      '<div class="history-event-actions">' +
+      '<button type="button" class="small-button secondary-button" data-history-action="restore-edit" data-target="before" data-audit-id="' +
+      escapeHTML(String(ev.id)) +
+      '" data-doc-id="' +
+      escapeHTML(String(documentId)) +
+      '">' +
+      escapeHTML(_t("restore_edit_before")) +
+      "</button>" +
+      '<button type="button" class="small-button" data-history-action="restore-edit" data-target="after" data-audit-id="' +
+      escapeHTML(String(ev.id)) +
+      '" data-doc-id="' +
+      escapeHTML(String(documentId)) +
+      '">' +
+      escapeHTML(_t("restore_edit_after")) +
+      "</button>" +
+      "</div>"
+    );
+  }
+
+  function renderArchivedFileActions(file, documentId, docDeleted) {
     var actions = [];
     var canView = isAdmin() || hasPermission("attach_view");
     if (canView) {
@@ -2947,6 +3023,15 @@
           '">' + escapeHTML(_t("download")) + "</button>"
       );
     }
+    if (!docDeleted && (isAdmin() || hasPermission("attach_upload"))) {
+      actions.push(
+        '<button type="button" class="small-button secondary-button" data-file-action="restore-file" data-id="' +
+          escapeHTML(file.id) +
+          '" data-doc-id="' +
+          escapeHTML(documentId) +
+          '">' + escapeHTML(_t("restore_file")) + "</button>"
+      );
+    }
     if (isAdmin()) {
       actions.push(
         '<button type="button" class="small-button delete-button" data-file-action="purge-file" data-id="' +
@@ -2959,7 +3044,7 @@
     return actions.join("");
   }
 
-  function renderDocumentHistoryContent(panel, documentId, data) {
+  function renderDocumentHistoryContent(panel, documentId, data, docDeleted) {
     var events = data && Array.isArray(data.events) ? data.events : [];
     var archivedFiles = data && Array.isArray(data.archivedFiles) ? data.archivedFiles : [];
 
@@ -2978,6 +3063,7 @@
               escapeHTML(actor) +
               "</span></div>" +
               renderHistoryEventDetails(ev) +
+              renderHistoryEventActions(ev, documentId, docDeleted) +
               "</div>"
             );
           })
@@ -3011,7 +3097,7 @@
               '<span class="history-archived-meta">' + escapeHTML(archivedInfo) + "</span>" +
               "</div>" +
               '<div class="action-buttons">' +
-              renderArchivedFileActions(file, documentId) +
+              renderArchivedFileActions(file, documentId, docDeleted) +
               "</div></div>"
             );
           })
@@ -3030,15 +3116,16 @@
       "</div>";
   }
 
-  async function loadDocumentHistory(documentId, panel, forceReload) {
+  async function loadDocumentHistory(documentId, panel, forceReload, docDeleted) {
     if (!panel) return;
+    var isDeleted = typeof docDeleted === "boolean" ? docDeleted : Boolean(state.detailDocumentDeleted);
     if (!forceReload && panel.dataset.loadedFor === String(documentId)) return;
     renderLoading(panel, _t("history_loading"));
     try {
       var data = await api.get("/documents/" + encodeURIComponent(documentId) + "/history");
       if (state.detailDocumentId !== documentId) return;
       panel.dataset.loadedFor = String(documentId);
-      renderDocumentHistoryContent(panel, documentId, data);
+      renderDocumentHistoryContent(panel, documentId, data, isDeleted);
     } catch (error) {
       if (state.detailDocumentId !== documentId) return;
       delete panel.dataset.loadedFor;
@@ -3046,7 +3133,8 @@
     }
   }
 
-  async function openDocumentDetail(documentId) {
+  async function openDocumentDetail(documentId, options) {
+    var desiredTab = options && options.activeTab ? options.activeTab : "details";
     var container = el("detailContent");
     state.detailDocumentId = documentId;
     renderLoading(container, _t("loading"));
@@ -3056,6 +3144,7 @@
       var data = await api.get("/documents/" + documentId);
       var doc = data.document;
       var deleted = Boolean(doc.deletedAt);
+      state.detailDocumentDeleted = deleted;
       var isOtherAtt = doc.type === "other_attachments";
       var detailTitlePrefix = window.I18N && window.I18N.getLanguage() === "en"
         ? (isOtherAtt ? "Attachment Details: " : "Document Details ")
@@ -3177,24 +3266,29 @@
       var detailsPanel = el("detailTabPanelDetails");
       var historyPanel = el("detailHistoryPanel");
       var workflowPanel = el("detailWorkflowPanel");
+      function activateDetailTab(targetTab) {
+        tabButtons.forEach(function (btn) {
+          var active = btn.dataset.detailTab === targetTab;
+          btn.classList.toggle("active", active);
+          btn.setAttribute("aria-selected", active ? "true" : "false");
+        });
+        if (detailsPanel) detailsPanel.hidden = targetTab !== "details";
+        if (historyPanel) historyPanel.hidden = targetTab !== "history";
+        if (workflowPanel) workflowPanel.hidden = targetTab !== "workflow";
+        if (targetTab === "history") {
+          loadDocumentHistory(documentId, historyPanel, desiredTab === "history", deleted);
+        } else if (targetTab === "workflow") {
+          loadDocumentWorkflow(documentId, workflowPanel, doc, deleted, false);
+        }
+      }
       tabButtons.forEach(function (tabBtn) {
         tabBtn.addEventListener("click", function () {
-          var targetTab = tabBtn.dataset.detailTab;
-          tabButtons.forEach(function (btn) {
-            var active = btn.dataset.detailTab === targetTab;
-            btn.classList.toggle("active", active);
-            btn.setAttribute("aria-selected", active ? "true" : "false");
-          });
-          if (detailsPanel) detailsPanel.hidden = targetTab !== "details";
-          if (historyPanel) historyPanel.hidden = targetTab !== "history";
-          if (workflowPanel) workflowPanel.hidden = targetTab !== "workflow";
-          if (targetTab === "history") {
-            loadDocumentHistory(documentId, historyPanel, false);
-          } else if (targetTab === "workflow") {
-            loadDocumentWorkflow(documentId, workflowPanel, doc, deleted, false);
-          }
+          activateDetailTab(tabBtn.dataset.detailTab);
         });
       });
+      if (desiredTab && desiredTab !== "details") {
+        activateDetailTab(desiredTab);
+      }
 
       var actions = [];
       if (!deleted && (isAdmin() || hasPermission("share"))) {
@@ -6129,6 +6223,15 @@
         }
         return;
       }
+      var historyButton = event.target.closest("[data-history-action]");
+      if (historyButton && historyButton.dataset.historyAction === "restore-edit") {
+        restoreDocumentEditAction(
+          historyButton.dataset.docId,
+          historyButton.dataset.auditId,
+          historyButton.dataset.target
+        );
+        return;
+      }
       var fileButton = event.target.closest("[data-file-action]");
       if (fileButton) {
         if (fileButton.dataset.fileAction === "view") {
@@ -6137,6 +6240,9 @@
         if (fileButton.dataset.fileAction === "download") downloadFile(fileButton.dataset.id);
         if (fileButton.dataset.fileAction === "delete") deleteFile(fileButton.dataset.id);
         if (fileButton.dataset.fileAction === "replace") triggerReplaceFile(fileButton.dataset.id);
+        if (fileButton.dataset.fileAction === "restore-file") {
+          restoreArchivedFileAction(fileButton.dataset.id, fileButton.dataset.docId);
+        }
         if (fileButton.dataset.fileAction === "purge-file") {
           purgeArchivedFile(fileButton.dataset.id, fileButton.dataset.docId);
         }

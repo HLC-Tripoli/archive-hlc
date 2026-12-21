@@ -783,3 +783,185 @@ test('PATCH /documents/:id records field diffs in audit_log and GET /documents/:
   const forbiddenHistory = await apiRequest(context.app, otherClient, 'GET', `/documents/${created.id}/history`);
   assert.equal(forbiddenHistory.statusCode, 404);
 });
+
+test('GET /documents supports normalized separator search, uploader/file/type/date search', async () => {
+  const deptId = await createDepartment('إدارة البحث الشامل');
+  await createTestUser(context.pool, {
+    username: 'search-creator',
+    displayName: 'خالد المرسل',
+    role: 'employee',
+    departmentId: deptId,
+    permissions: ['view', 'create', 'edit', 'attach_upload'],
+  });
+  await createTestUser(context.pool, {
+    username: 'search-uploader',
+    displayName: 'فاطمة الرافعة',
+    role: 'employee',
+    departmentId: deptId,
+    permissions: ['view', 'attach_upload'],
+  });
+  const creatorClient = await loginClient(context.app, 'search-creator');
+  const uploaderRes = await context.pool.query<{ id: string }>(
+    "SELECT id FROM users WHERE username = 'search-uploader'",
+  );
+  const uploaderId = uploaderRes.rows[0]!.id;
+
+  const createRes = await apiRequest(context.app, creatorClient, 'POST', '/documents', {
+    payload: {
+      reference: 'ش ه ل 113/5/21',
+      sequenceNumber: 'SQ-2026/099',
+      title: 'مذكرة تطوير الخدمات الداخلية',
+      type: 'outgoing',
+      date: '2026-12-15',
+      sender: 'مكتب المدير',
+      recipient: 'الشؤون الإدارية',
+      notes: 'ملاحظة خاصة للبحث',
+    },
+  });
+  assert.equal(createRes.statusCode, 201, createRes.body);
+  const docId = (createRes.json() as { document: { id: string } }).document.id;
+
+  await context.pool.query(
+    `INSERT INTO document_files
+       (document_id, original_name, mime_type, size_bytes, storage_provider, storage_key, uploaded_by)
+     VALUES ($1, 'decision-scan-42.pdf', 'application/pdf', 123, 'memory', $2, $3)`,
+    [docId, `documents/${docId}/search-test.pdf`, uploaderId],
+  );
+
+  for (const q of [
+    '113-5-21',
+    '113.5.21',
+    '113/5/21',
+    'sq.2026-099',
+    'خالد المرسل',
+    'search-creator',
+    'فاطمة الرافعة',
+    'search-uploader',
+    'decision-scan-42',
+    'صادر',
+    'outgoing',
+    '2026-12-15',
+    '15/12/2026',
+  ]) {
+    const res = await apiRequest(
+      context.app,
+      creatorClient,
+      'GET',
+      `/documents?q=${encodeURIComponent(q)}`,
+    );
+    assert.equal(res.statusCode, 200, `q=${q}: ${res.body}`);
+    const body = res.json() as { items: Array<{ id: string }>; total: number };
+    assert.equal(body.total, 1, `expected total=1 for q=${q}, got ${body.total}`);
+    assert.equal(body.items[0]?.id, docId, `expected doc match for q=${q}`);
+  }
+});
+
+test('POST /documents/:id/history/:auditId/restore creates a new restore edit without rewriting history', async () => {
+  const deptA = await createDepartment('إدارة الاستعادة أ');
+  const deptB = await createDepartment('إدارة الاستعادة ب');
+  await createTestUser(context.pool, {
+    username: 'restore-editor',
+    role: 'employee',
+    departmentId: deptA,
+    permissions: ['view', 'create', 'edit'],
+  });
+  await createTestUser(context.pool, {
+    username: 'restore-viewer',
+    role: 'employee',
+    departmentId: deptA,
+    permissions: ['view'],
+  });
+  await createTestUser(context.pool, {
+    username: 'restore-other-dept',
+    role: 'employee',
+    departmentId: deptB,
+    permissions: ['view', 'edit'],
+  });
+  const editorClient = await loginClient(context.app, 'restore-editor');
+  const viewerClient = await loginClient(context.app, 'restore-viewer');
+  const otherClient = await loginClient(context.app, 'restore-other-dept');
+
+  const createRes = await apiRequest(context.app, editorClient, 'POST', '/documents', {
+    payload: {
+      reference: 'REST-EDIT-1',
+      title: 'العنوان الأول',
+      type: 'outgoing',
+      date: '2026-12-10',
+      notes: 'ملاحظة أولى',
+    },
+  });
+  assert.equal(createRes.statusCode, 201, createRes.body);
+  const docId = (createRes.json() as { document: { id: string } }).document.id;
+
+  const patchRes = await apiRequest(context.app, editorClient, 'PATCH', `/documents/${docId}`, {
+    payload: { title: 'العنوان الثاني', notes: 'ملاحظة ثانية' },
+  });
+  assert.equal(patchRes.statusCode, 200, patchRes.body);
+
+  const histBefore = await apiRequest(context.app, editorClient, 'GET', `/documents/${docId}/history`);
+  assert.equal(histBefore.statusCode, 200, histBefore.body);
+  const updatedEvent = (histBefore.json() as { events: Array<{ id: string; action: string }> }).events.find(
+    (e) => e.action === 'document.updated',
+  );
+  assert.ok(updatedEvent);
+
+  // Viewer without edit permission gets 403; other department gets 404
+  const forbiddenRes = await apiRequest(
+    context.app,
+    viewerClient,
+    'POST',
+    `/documents/${docId}/history/${updatedEvent.id}/restore`,
+    { payload: { target: 'before' } },
+  );
+  assert.equal(forbiddenRes.statusCode, 403);
+
+  const isolatedRes = await apiRequest(
+    context.app,
+    otherClient,
+    'POST',
+    `/documents/${docId}/history/${updatedEvent.id}/restore`,
+    { payload: { target: 'before' } },
+  );
+  assert.equal(isolatedRes.statusCode, 404);
+
+  // Restore to before -> creates new document.edit_restored event, leaves document.updated intact
+  const restoreBefore = await apiRequest(
+    context.app,
+    editorClient,
+    'POST',
+    `/documents/${docId}/history/${updatedEvent.id}/restore`,
+    { payload: { target: 'before' } },
+  );
+  assert.equal(restoreBefore.statusCode, 200, restoreBefore.body);
+  const beforeBody = restoreBefore.json() as { status: string; document: { title: string; notes: string } };
+  assert.equal(beforeBody.status, 'restored');
+  assert.equal(beforeBody.document.title, 'العنوان الأول');
+  assert.equal(beforeBody.document.notes, 'ملاحظة أولى');
+
+  // Calling again returns no_change without adding another audit row
+  const restoreNoop = await apiRequest(
+    context.app,
+    editorClient,
+    'POST',
+    `/documents/${docId}/history/${updatedEvent.id}/restore`,
+    { payload: { target: 'before' } },
+  );
+  assert.equal(restoreNoop.statusCode, 200, restoreNoop.body);
+  assert.equal((restoreNoop.json() as { status: string }).status, 'no_change');
+
+  // Restore to after -> re-applies العنوان الثاني as another restore edit
+  const restoreAfter = await apiRequest(
+    context.app,
+    editorClient,
+    'POST',
+    `/documents/${docId}/history/${updatedEvent.id}/restore`,
+    { payload: { target: 'after' } },
+  );
+  assert.equal(restoreAfter.statusCode, 200, restoreAfter.body);
+  assert.equal((restoreAfter.json() as { document: { title: string } }).document.title, 'العنوان الثاني');
+
+  const histAfter = await apiRequest(context.app, editorClient, 'GET', `/documents/${docId}/history`);
+  const eventsAfter = (histAfter.json() as { events: Array<{ id: string; action: string }> }).events;
+  assert.equal(eventsAfter.filter((e) => e.action === 'document.updated').length, 1);
+  assert.equal(eventsAfter.filter((e) => e.action === 'document.edit_restored').length, 2);
+});

@@ -3406,6 +3406,15 @@ input.input-locked {
   padding-top: 10px;
 }
 
+.history-event-actions {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+
 .history-diff-row {
   display: flex;
   align-items: baseline;

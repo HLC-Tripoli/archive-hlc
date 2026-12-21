@@ -338,6 +338,124 @@ export async function deleteFileRow(db: Queryable, fileId: string): Promise<bool
   return (result.rowCount ?? 0) > 0;
 }
 
+export interface RestoreArchivedFileDeps {
+  pool: Pool;
+  storage: StorageProvider;
+}
+
+export interface RestoreArchivedFileInput {
+  fileId: string;
+  userId: string;
+  access: DocumentAccessScope;
+}
+
+/**
+ * يستعيد مرفقاً مؤرشفاً كنسخة نشطة جديدة (مع نسخ الكائن في التخزين إلى مفتاح
+ * جديد مستقل)، ويبقي النسخة المؤرشفة الأصلية سليمة دون مساس بسجل التعديلات.
+ */
+export async function restoreArchivedFile(
+  deps: RestoreArchivedFileDeps,
+  input: RestoreArchivedFileInput,
+): Promise<FileRecordPublic & { documentId: string; restoredFromFileId: string }> {
+  const { rows: srcRows } = await deps.pool.query<{
+    id: string;
+    document_id: string;
+    original_name: string;
+    mime_type: string;
+    size_bytes: string | number;
+    checksum_sha256: string | null;
+    original_checksum_sha256: string | null;
+    storage_provider: string;
+    storage_key: string;
+    archived_at: Date | null;
+    doc_deleted_at: Date | null;
+  }>(
+    `SELECT f.id, f.document_id, f.original_name, f.mime_type, f.size_bytes,
+            f.checksum_sha256, f.original_checksum_sha256, f.storage_provider, f.storage_key,
+            f.archived_at, doc.deleted_at AS doc_deleted_at
+       FROM document_files f
+       JOIN documents doc ON doc.id = f.document_id
+      WHERE f.id = $1
+        AND ($2::boolean OR doc.department_id = $3)`,
+    [input.fileId, input.access.isAdmin, input.access.departmentId],
+  );
+  const src = srcRows[0];
+  if (!src || src.doc_deleted_at) {
+    throw ApiError.notFound('الملف غير موجود.');
+  }
+  if (!src.archived_at) {
+    throw ApiError.conflict('file_not_archived', 'هذا المرفق نشط بالفعل ولا يحتاج إلى استعادة.');
+  }
+  if (src.storage_provider !== deps.storage.name) {
+    throw new ApiError(
+      409,
+      'unsupported_storage_provider',
+      'هذا المرفق مخزّن على مزوّد تخزين غير مفعّل حالياً.',
+    );
+  }
+
+  const ext = extensionOf(src.original_name) ?? extensionOf(src.storage_key) ?? 'bin';
+  const newFileId = randomUUID();
+  const newStorageKey = buildStorageKey(src.document_id, newFileId, ext);
+  const sizeBytes = Number(src.size_bytes);
+
+  const sourceObj = await deps.storage.getObject(src.storage_key);
+  await deps.storage.putObject(newStorageKey, sourceObj.body, {
+    contentType: src.mime_type,
+    contentLength: sourceObj.contentLength ?? sizeBytes,
+  });
+
+  try {
+    const { rows } = await deps.pool.query<{ id: string; created_at: Date }>(
+      `INSERT INTO document_files
+         (id, document_id, original_name, mime_type, size_bytes, checksum_sha256,
+          original_checksum_sha256, storage_provider, storage_key, uploaded_by, created_at)
+       SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now()
+         FROM documents doc
+        WHERE doc.id = $2
+          AND doc.deleted_at IS NULL
+          AND ($11::boolean OR doc.department_id = $12)
+       RETURNING id, created_at`,
+      [
+        newFileId,
+        src.document_id,
+        src.original_name,
+        src.mime_type,
+        sizeBytes,
+        src.checksum_sha256,
+        src.original_checksum_sha256 ?? src.checksum_sha256,
+        deps.storage.name,
+        newStorageKey,
+        input.userId,
+        input.access.isAdmin,
+        input.access.departmentId,
+      ],
+    );
+    const created = rows[0];
+    if (!created) {
+      throw ApiError.notFound('المعاملة غير موجودة.');
+    }
+    await deps.pool.query(
+      'UPDATE documents SET updated_by = $2, updated_at = now() WHERE id = $1 AND deleted_at IS NULL',
+      [src.document_id, input.userId],
+    );
+    return {
+      id: created.id,
+      documentId: src.document_id,
+      restoredFromFileId: src.id,
+      originalName: src.original_name,
+      mimeType: src.mime_type,
+      sizeBytes,
+      checksumSha256: src.checksum_sha256,
+      createdAt: created.created_at,
+      uploadedByName: null,
+    };
+  } catch (error) {
+    await deps.storage.deleteObject(newStorageKey).catch(() => undefined);
+    throw error;
+  }
+}
+
 export interface StoreAttachmentInput {
   documentId: string;
   userId: string;

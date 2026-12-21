@@ -25,6 +25,7 @@ import {
   findReferenceHints,
   getDocumentById,
   getDocumentHistory,
+  getDocumentHistoryEventById,
   getDocumentWorkflow,
   insertDocument,
   listDocuments,
@@ -298,6 +299,216 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
       const history = await getDocumentHistory(pool, id, access);
       if (!history) throw ApiError.notFound('المعاملة غير موجودة.');
       return history;
+    },
+  );
+
+  app.post(
+    '/documents/:id/history/:auditId/restore',
+    {
+      preHandler: guards.requireAuth,
+      schema: {
+        params: {
+          type: 'object',
+          required: ['id', 'auditId'],
+          properties: {
+            id: { type: 'string', maxLength: 64 },
+            auditId: { type: 'string', pattern: '^[0-9]{1,20}$' },
+          },
+        },
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            target: { type: 'string', enum: ['before', 'after'], default: 'before' },
+          },
+        },
+      },
+    },
+    async (request) => {
+      const user = request.authUser!;
+      assertPermission(user, 'edit');
+      const access = resolveDocumentAccessScope(user);
+      const { id, auditId } = request.params as { id: string; auditId: string };
+      const body = (request.body ?? {}) as { target?: 'before' | 'after' };
+      const target: 'before' | 'after' = body.target === 'after' ? 'after' : 'before';
+      if (!isUuid(id)) throw ApiError.notFound('المعاملة غير موجودة.');
+
+      const existing = await getDocumentById(pool, id, access);
+      if (!existing) throw ApiError.notFound('المعاملة غير موجودة.');
+      if (existing.deletedAt) {
+        throw ApiError.conflict('deleted_document', 'لا يمكن استعادة تعديل لمعاملة محذوفة. استعد المعاملة أولاً.');
+      }
+      assertDepartmentPermission(user, docTypeToDeptPerm(existing.type));
+
+      const event = await getDocumentHistoryEventById(pool, id, auditId);
+      if (!event) throw ApiError.notFound('سجل التعديل المطلوب غير موجود.');
+      const details = event.details as {
+        changes?: Array<{
+          field?: string;
+          before?: string | null;
+          after?: string | null;
+          beforeId?: string | null;
+          afterId?: string | null;
+        }>;
+      } | null;
+      const rawChanges = Array.isArray(details?.changes) ? details.changes : [];
+      if (rawChanges.length === 0) {
+        throw ApiError.badRequest('no_restorable_changes', 'لا يحتوي هذا السجل على حقول قابلة للاستعادة.');
+      }
+
+      const patch: DocumentPatch = {};
+      for (const ch of rawChanges) {
+        const field = ch?.field;
+        if (!field) continue;
+        const val = target === 'after' ? ch.after : ch.before;
+        if (field === 'departmentId') {
+          const explicitId = target === 'after' ? ch.afterId : ch.beforeId;
+          let resolvedDeptId: string | null = null;
+          if (explicitId !== undefined) {
+            resolvedDeptId = explicitId;
+          } else if (val && typeof val === 'string') {
+            const deptVal = val.trim();
+            if (isUuid(deptVal)) {
+              resolvedDeptId = deptVal;
+            } else {
+              const depRes = await pool.query<{ id: string }>(
+                'SELECT id FROM departments WHERE lower(name) = lower($1) LIMIT 1',
+                [deptVal],
+              );
+              if (!depRes.rows[0]) {
+                throw ApiError.badRequest(
+                  'department_not_found',
+                  `تعذّر العثور على الإدارة «${deptVal}» لاستعادة التعديل.`,
+                );
+              }
+              resolvedDeptId = depRes.rows[0].id;
+            }
+          }
+          if (!access.isAdmin && resolvedDeptId !== access.departmentId) {
+            throw new ApiError(
+              403,
+              'department_forbidden',
+              'لا يمكنك نقل المعاملة إلى إدارة أخرى عند استعادة التعديل.',
+            );
+          }
+          patch.departmentId = resolvedDeptId;
+        } else if (field === 'reference') {
+          patch.reference = typeof val === 'string' && val.trim() ? val.trim() : null;
+        } else if (field === 'sequenceNumber') {
+          const seq = normalizeSequenceNumber(typeof val === 'string' ? val : null);
+          if (seq && seq.length > SEQUENCE_NUMBER_MAX_LENGTH) {
+            throw ApiError.badRequest(
+              'sequence_number_too_long',
+              `رقم التسلسل أطول من الحد المسموح (${SEQUENCE_NUMBER_MAX_LENGTH} حرفاً).`,
+            );
+          }
+          patch.sequenceNumber = seq;
+        } else if (field === 'title') {
+          patch.title = typeof val === 'string' && val.trim() ? val.trim() : null;
+        } else if (field === 'type') {
+          if (typeof val === 'string' && (DOCUMENT_TYPES as readonly string[]).includes(val)) {
+            patch.type = val as DocumentTypeDb;
+          }
+        } else if (field === 'date') {
+          if (typeof val === 'string' && val.trim()) {
+            if (!isValidIsoDate(val.trim())) {
+              throw ApiError.badRequest('invalid_date', 'التاريخ المسجل في النسخة غير صالح.');
+            }
+            patch.date = val.trim();
+          }
+        } else if (field === 'sender') {
+          patch.sender = typeof val === 'string' ? val.trim() : '';
+        } else if (field === 'recipient') {
+          patch.recipient = typeof val === 'string' ? val.trim() : '';
+        } else if (field === 'deliveredTo') {
+          patch.deliveredTo = typeof val === 'string' && val.trim() ? val.trim() : null;
+        } else if (field === 'notes') {
+          patch.notes = typeof val === 'string' ? val.trim() : '';
+        }
+      }
+
+      const targetType = patch.type ?? existing.type;
+      if (patch.type === 'custody') {
+        throw ApiError.badRequest('custody_disabled', 'نوع المعاملة "العُهدة" غير مفعّل حالياً.');
+      }
+      assertDepartmentPermission(user, docTypeToDeptPerm(targetType));
+      if (patch.deliveredTo !== undefined) {
+        if (patch.deliveredTo && targetType !== 'incoming') {
+          throw ApiError.badRequest('invalid_delivered_to', 'حقل "سلمت إلى" متاح للمراسلات الواردة فقط.');
+        }
+        assertDepartmentPermission(user, 'delivered_to');
+      }
+      const isOtherGroup =
+        targetType === 'other' ||
+        targetType === 'minutes' ||
+        targetType === 'proposal' ||
+        targetType === 'report' ||
+        targetType === 'other_attachments';
+      if (patch.title !== undefined && !patch.title) {
+        throw ApiError.badRequest('invalid_title', 'موضوع الرسالة مطلوب.');
+      }
+      if (!access.isAdmin) {
+        if (!isOtherGroup && patch.reference !== undefined && !patch.reference) {
+          throw ApiError.badRequest('invalid_reference', 'الرقم الاشاري مطلوب.');
+        }
+        if (isOtherGroup && patch.notes !== undefined && !patch.notes) {
+          throw ApiError.badRequest('missing_notes', 'الملاحظات مطلوبة لهذه المعاملة.');
+        }
+      }
+
+      let updateResult;
+      try {
+        updateResult = await withTransaction(pool, async (client) => {
+          const res = await updateDocument(client, id, patch, user.id, access);
+          if (res.status === 'not_found') throw ApiError.notFound('المعاملة غير موجودة.');
+          if (res.status === 'deleted') {
+            throw ApiError.conflict('deleted_document', 'لا يمكن استعادة تعديل لمعاملة محذوفة.');
+          }
+          if (res.status === 'department_forbidden') {
+            throw new ApiError(403, 'department_forbidden', 'لا يمكنك نقل المعاملة إلى إدارة أخرى.');
+          }
+          if (res.changedFields.length > 0) {
+            await writeAudit(
+              client,
+              {
+                actorUserId: user.id,
+                actorUsername: user.username,
+                action: 'document.edit_restored',
+                entityType: 'document',
+                entityId: id,
+                details: {
+                  sourceAuditId: auditId,
+                  sourceAction: event.action,
+                  sourceCreatedAt: event.createdAt,
+                  target,
+                  reference: patch.reference !== undefined ? patch.reference : existing.reference,
+                  title: patch.title !== undefined ? patch.title : existing.title,
+                  changedFields: res.changedFields,
+                  changes: res.changes,
+                },
+              },
+              auditContextOf(request),
+            );
+          }
+          return res;
+        });
+      } catch (err) {
+        if (err && typeof err === 'object' && (err as { code?: string }).code === '23505') {
+          throw ApiError.conflict(
+            'duplicate_reference',
+            'تعذّرت الاستعادة: يوجد مستند نشط آخر بنفس الرقم الاشاري.',
+          );
+        }
+        throw err;
+      }
+
+      const document = await getDocumentById(pool, id, access);
+      return {
+        status: updateResult.changedFields.length > 0 ? 'restored' : 'no_change',
+        document,
+        changedFields: updateResult.changedFields,
+        changes: updateResult.changes,
+      };
     },
   );
 
