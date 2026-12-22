@@ -3808,3 +3808,58 @@ input.input-locked {
   font-weight: 600;
   line-height: 1.5;
 }
+.ref-warning-banner.is-clickable {
+  cursor: pointer;
+  transition: transform 0.15s, border-color 0.15s;
+}
+.ref-warning-banner.is-clickable:hover {
+  transform: translateY(-1px);
+  border-color: #d97706;
+}
+.ref-suggestion-btn {
+  width: 100%;
+  text-align: inherit;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font-family: inherit;
+  cursor: pointer;
+}
+.ref-suggestion-btn:hover {
+  background: var(--surface-alt);
+}
+
+/* طبقات النوافذ (فتح التفاصيل فوق نموذج الإضافة دون إغلاقه) */
+#documentModal { z-index: 100; }
+#detailModal { z-index: 120; }
+#previewModal { z-index: 145; }
+#confirmModal, #promptModal { z-index: 160; }
+
+/* شريط التحديد المتعدد لصيغ الملفات */
+.inline-batch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+}
+.inline-batch-count {
+  font-size: 13px;
+  color: var(--accent-text);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.inline-batch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.inline-batch-bar[hidden] {
+  display: none !important;
+}

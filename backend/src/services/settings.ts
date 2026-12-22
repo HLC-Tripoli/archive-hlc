@@ -36,6 +36,18 @@ export async function getSystemName(pool: Pool, fallbackName: string = 'هاتف
   }
 }
 
+export async function getSystemSubtitle(
+  pool: Pool,
+  fallbackSubtitle: string = 'الأرشيف الإلكتروني',
+): Promise<string> {
+  try {
+    const raw = (await getSetting(pool, 'system_subtitle', fallbackSubtitle)).trim();
+    return raw.length > 0 ? raw : fallbackSubtitle;
+  } catch {
+    return fallbackSubtitle;
+  }
+}
+
 export async function getDefaultLanguage(pool: Pool): Promise<'ar' | 'en'> {
   try {
     const raw = await getSetting(pool, 'default_language', 'ar');
@@ -67,6 +79,7 @@ export async function isSupportTicketsEnabled(pool: Pool): Promise<boolean> {
 export interface AllSettingsSnapshot {
   uploadMaxMb: number;
   systemName: string;
+  systemSubtitle: string;
   defaultLanguage: 'ar' | 'en';
   sessionTtlHours: number;
   supportTicketsEnabled: boolean;
@@ -76,17 +89,25 @@ export async function getAllSettings(
   pool: Pool,
   defaults: { uploadMaxMb: number; sessionTtlHours: number },
 ): Promise<AllSettingsSnapshot> {
-  const [uploadMaxMb, systemName, defaultLanguage, sessionTtlHours, supportTicketsEnabled] =
-    await Promise.all([
-      getUploadMaxMb(pool, defaults.uploadMaxMb),
-      getSystemName(pool),
-      getDefaultLanguage(pool),
-      getSessionTtlHours(pool, defaults.sessionTtlHours),
-      isSupportTicketsEnabled(pool),
-    ]);
+  const [
+    uploadMaxMb,
+    systemName,
+    systemSubtitle,
+    defaultLanguage,
+    sessionTtlHours,
+    supportTicketsEnabled,
+  ] = await Promise.all([
+    getUploadMaxMb(pool, defaults.uploadMaxMb),
+    getSystemName(pool),
+    getSystemSubtitle(pool),
+    getDefaultLanguage(pool),
+    getSessionTtlHours(pool, defaults.sessionTtlHours),
+    isSupportTicketsEnabled(pool),
+  ]);
   return {
     uploadMaxMb,
     systemName,
+    systemSubtitle,
     defaultLanguage,
     sessionTtlHours,
     supportTicketsEnabled,

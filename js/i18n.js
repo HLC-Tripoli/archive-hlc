@@ -10,7 +10,7 @@
       // General & Brand
       brand_name: "هاتف ليبيا",
       brand_sub: "الأرشيف الإلكتروني",
-      app_title: "أرشيف هاتف ليبيا الإلكتروني",
+      app_title: "هاتف ليبيا - الأرشيف الإلكتروني",
       today_prefix: "تاريخ اليوم: ",
       loading: "جارٍ التحميل…",
       loading_session: "جارٍ التحقق من الجلسة…",
@@ -91,7 +91,7 @@
       stat_month: "هذا الشهر",
       stat_month_sub: "معاملات مسجلة هذا الشهر",
       latest_transactions: "أحدث المعاملات",
-      dashboard_search_placeholder: "ابحث بالرقم الإشاري أو الموضوع أو رقم التسلسل أو الجهة...",
+      dashboard_search_placeholder: "ابحث بالرقم الإشاري أو التسلسل أو الموضوع أو المرفق أو المستخدم أو التاريخ...",
       dashboard_search_aria: "بحث في أحدث المعاملات",
 
       // Incoming / Outgoing / Other
@@ -116,7 +116,7 @@
       share_native_btn: "مشاركة عبر التطبيقات",
       create_other_attachments_title: "تخزين مرفقات ومستندات",
       add_archive_doc: "+ إضافة وثيقة / معاملة",
-      search_transactions_placeholder: "ابحث بالرقم الإشاري أو الموضوع أو الملاحظات أو رقم التسلسل أو الجهة...",
+      search_transactions_placeholder: "ابحث بالرقم الإشاري أو التسلسل أو الموضوع أو المرفق أو المستخدم أو التاريخ...",
 
       // Archive
       archive_title: "الأرشيف الإلكتروني",
@@ -204,8 +204,8 @@
       doc_date_report_label: "تاريخ التقرير *",
       doc_title_report_label: "موضوع التقرير *",
       missing_notes_error: "يرجى كتابة الملاحظات المطلوبة قبل حفظ المعاملة.",
-      ref_suggestions_header: "أرقام إشارية مشابهة مسجلة مسبقاً:",
-      ref_similarity_warning: "⚠️ تنبيه: توجد معاملة مسجلة برقم إشاري مشابه جداً ({ref} — {title}، بتاريخ {date}). تأكد من عدم التكرار قبل الحفظ.",
+      ref_suggestions_header: "أرقام إشارية مشابهة مسجلة مسبقاً (انقر لعرض التفاصيل):",
+      ref_similarity_warning: "⚠️ تنبيه: توجد معاملة مسجلة برقم إشاري مشابه جداً ({ref} — {title}، بتاريخ {date}). انقر هنا لمعاينة المعاملة أو تأكد من عدم التكرار قبل الحفظ.",
       attachment_required_error: "يجب إرفاق ملف واحد على الأقل قبل حفظ المعاملة.",
       attachment_upload_permission_required: "ليس لديك صلاحية رفع المرفقات المطلوبة لحفظ المعاملة.",
       choose_calendar_title: "اختر التاريخ من التقويم",
@@ -633,18 +633,25 @@
       settings_general_title: "الإعدادات العامة",
       settings_general_desc: "إعدادات اسم المنظومة واللغة الافتراضية ومدة الجلسة ونظام التذاكر.",
       setting_system_name_label: "اسم المنظومة",
+      setting_system_subtitle_label: "الوصف الفرعي للمنظومة",
       setting_default_lang_label: "اللغة الافتراضية",
       setting_session_hours_label: "مدة الجلسة (بالساعات)",
       setting_tickets_toggle_label: "تفعيل نظام تذاكر الدعم الفني للمستخدمين",
       setting_tickets_toggle_desc: "عند التعطيل، يختفي قسم تذاكر الدعم للمستخدمين العاديين ويبقى متاحاً للمدير فقط.",
-      general_settings_saved: "تم حفظ الإعدادات العامة بنجاح."
+      general_settings_saved: "تم حفظ الإعدادات العامة بنجاح.",
+      file_types_selected_label: "صيغة محددة",
+      file_types_enable_selected: "تفعيل المحدد",
+      file_types_disable_selected: "تعطيل المحدد",
+      file_types_delete_selected: "حذف المحدد",
+      file_types_batch_done: "تم تحديث صيغ الملفات المحددة.",
+      file_types_batch_delete_confirm: "هل أنت متأكد من حذف {count} صيغة ملف محددة؟"
     },
 
     en: {
       // General & Brand
       brand_name: "Libya Telecom",
       brand_sub: "Electronic Archive",
-      app_title: "Libya Telecom Electronic Archive",
+      app_title: "Libya Telecom - Electronic Archive",
       today_prefix: "Today: ",
       loading: "Loading…",
       loading_session: "Verifying session…",
@@ -725,7 +732,7 @@
       stat_month: "This Month",
       stat_month_sub: "Transactions recorded this month",
       latest_transactions: "Latest Transactions",
-      dashboard_search_placeholder: "Search by reference, subject, sequence, or party...",
+      dashboard_search_placeholder: "Search reference, sequence, subject, attachment, user, type, or date...",
       dashboard_search_aria: "Search latest transactions",
 
       // Incoming / Outgoing / Other
@@ -750,7 +757,7 @@
       share_native_btn: "Share via Apps",
       create_other_attachments_title: "Store Attachments & Documents",
       add_archive_doc: "+ New Document",
-      search_transactions_placeholder: "Search by reference, subject, notes, sequence, or party...",
+      search_transactions_placeholder: "Search reference, sequence, subject, attachment, user, type, or date...",
 
       // Archive
       archive_title: "Electronic Archive",
@@ -838,8 +845,8 @@
       doc_date_report_label: "Report Date *",
       doc_title_report_label: "Report Subject *",
       missing_notes_error: "Please enter the required notes before saving.",
-      ref_suggestions_header: "Existing matching reference numbers:",
-      ref_similarity_warning: "⚠️ Warning: An active entry already exists with a very similar reference ({ref} — {title}, {date}). Please verify before saving.",
+      ref_suggestions_header: "Existing matching reference numbers (click to view):",
+      ref_similarity_warning: "⚠️ Warning: An active entry already exists with a very similar reference ({ref} — {title}, {date}). Click here to view it before saving.",
       attachment_required_error: "At least one attachment is required before saving.",
       attachment_upload_permission_required: "You do not have permission to upload the required attachments.",
       choose_calendar_title: "Pick date from calendar",
@@ -1267,11 +1274,18 @@
       settings_general_title: "General Settings",
       settings_general_desc: "System name, default language, session duration, and support tickets settings.",
       setting_system_name_label: "System Name",
+      setting_system_subtitle_label: "System Subtitle",
       setting_default_lang_label: "Default Language",
       setting_session_hours_label: "Session Duration (Hours)",
       setting_tickets_toggle_label: "Enable Support Tickets for Normal Users",
       setting_tickets_toggle_desc: "When disabled, the support ticket section is hidden for normal users while staying visible for Admins.",
-      general_settings_saved: "General settings saved successfully."
+      general_settings_saved: "General settings saved successfully.",
+      file_types_selected_label: "types selected",
+      file_types_enable_selected: "Enable Selected",
+      file_types_disable_selected: "Disable Selected",
+      file_types_delete_selected: "Delete Selected",
+      file_types_batch_done: "Selected file types updated.",
+      file_types_batch_delete_confirm: "Are you sure you want to delete {count} selected file types?"
     }
   };
 

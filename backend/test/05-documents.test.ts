@@ -783,3 +783,75 @@ test('PATCH /documents/:id records field diffs in audit_log and GET /documents/:
   const forbiddenHistory = await apiRequest(context.app, otherClient, 'GET', `/documents/${created.id}/history`);
   assert.equal(forbiddenHistory.statusCode, 404);
 });
+
+test('GET /documents supports normalized separator search, uploader/file/type/date search', async () => {
+  const deptId = await createDepartment('إدارة البحث الشامل');
+  await createTestUser(context.pool, {
+    username: 'search-creator',
+    displayName: 'خالد المرسل',
+    role: 'employee',
+    departmentId: deptId,
+    permissions: ['view', 'create', 'edit', 'attach_upload'],
+  });
+  await createTestUser(context.pool, {
+    username: 'search-uploader',
+    displayName: 'فاطمة الرافعة',
+    role: 'employee',
+    departmentId: deptId,
+    permissions: ['view', 'attach_upload'],
+  });
+  const creatorClient = await loginClient(context.app, 'search-creator');
+  const uploaderRes = await context.pool.query<{ id: string }>(
+    "SELECT id FROM users WHERE username = 'search-uploader'",
+  );
+  const uploaderId = uploaderRes.rows[0]!.id;
+
+  const createRes = await apiRequest(context.app, creatorClient, 'POST', '/documents', {
+    payload: {
+      reference: 'ش ه ل 113/5/21',
+      sequenceNumber: 'SQ-2026/099',
+      title: 'مذكرة تطوير الخدمات الداخلية',
+      type: 'outgoing',
+      date: '2026-12-15',
+      sender: 'مكتب المدير',
+      recipient: 'الشؤون الإدارية',
+      notes: 'ملاحظة خاصة للبحث',
+    },
+  });
+  assert.equal(createRes.statusCode, 201, createRes.body);
+  const docId = (createRes.json() as { document: { id: string } }).document.id;
+
+  await context.pool.query(
+    `INSERT INTO document_files
+       (document_id, original_name, mime_type, size_bytes, storage_provider, storage_key, uploaded_by)
+     VALUES ($1, 'decision-scan-42.pdf', 'application/pdf', 123, 'memory', $2, $3)`,
+    [docId, `documents/${docId}/search-test.pdf`, uploaderId],
+  );
+
+  for (const q of [
+    '113-5-21',
+    '113.5.21',
+    '113/5/21',
+    'sq.2026-099',
+    'خالد المرسل',
+    'search-creator',
+    'فاطمة الرافعة',
+    'search-uploader',
+    'decision-scan-42',
+    'صادر',
+    'outgoing',
+    '2026-12-15',
+    '15/12/2026',
+  ]) {
+    const res = await apiRequest(
+      context.app,
+      creatorClient,
+      'GET',
+      `/documents?q=${encodeURIComponent(q)}`,
+    );
+    assert.equal(res.statusCode, 200, `q=${q}: ${res.body}`);
+    const body = res.json() as { items: Array<{ id: string }>; total: number };
+    assert.equal(body.total, 1, `expected total=1 for q=${q}, got ${body.total}`);
+    assert.equal(body.items[0]?.id, docId, `expected doc match for q=${q}`);
+  }
+});

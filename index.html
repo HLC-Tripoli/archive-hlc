@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>أرشيف هاتف ليبيا الإلكتروني</title>
+    <title>هاتف ليبيا - الأرشيف الإلكتروني</title>
     <meta name="theme-color" content="#f4f6f9" />
     <script src="./js/theme-pre.js"></script>
-    <link rel="stylesheet" href="./css/style.css?v=1.0.72" />
+    <link rel="stylesheet" href="./css/style.css?v=1.0.73" />
     <link rel="icon" href="./img/logo.svg" />
     <meta name="referrer" content="same-origin" />
   </head>
@@ -26,7 +26,7 @@
           <div class="logo"><img src="./img/logo.svg" alt="" /></div>
           <div>
             <h2 data-i18n="brand_name" data-system-name>هاتف ليبيا</h2>
-            <p data-i18n="brand_sub">الأرشيف الإلكتروني</p>
+            <p data-i18n="brand_sub" data-system-subtitle>الأرشيف الإلكتروني</p>
           </div>
         </div>
         <button class="menu active" data-page="dashboard" type="button">
@@ -60,7 +60,7 @@
           ℹ️ <span data-i18n="nav_about">حول المنظومة</span>
         </button>
         <div class="sidebar-footer">
-          <span data-i18n="brand_sub">الأرشيف الإلكتروني</span><br />
+          <span data-i18n="brand_sub" data-system-subtitle>الأرشيف الإلكتروني</span><br />
           <span id="sidebarVersion">v1.0</span>
         </div>
       </aside>
@@ -212,7 +212,7 @@
                 id="dashboardSearch"
                 class="search"
                 data-i18n-placeholder="dashboard_search_placeholder"
-                placeholder="ابحث بالرقم الإشاري أو الموضوع أو رقم التسلسل أو الجهة..."
+                placeholder="ابحث بالرقم الإشاري أو التسلسل أو الموضوع أو المرفق أو المستخدم أو التاريخ..."
                 type="search"
                 data-i18n-aria="dashboard_search_aria"
                 aria-label="بحث في أحدث المعاملات"
@@ -240,7 +240,7 @@
                 id="incomingSearch"
                 class="search"
                 data-i18n-placeholder="search_transactions_placeholder"
-                placeholder="ابحث بالرقم الإشاري أو الموضوع أو رقم التسلسل أو الجهة..."
+                placeholder="ابحث بالرقم الإشاري أو التسلسل أو الموضوع أو المرفق أو المستخدم أو التاريخ..."
                 type="search"
               />
               <select id="incomingSortFilter" class="view-sort-select" aria-label="ترتيب النتائج">
@@ -276,7 +276,7 @@
                 id="outgoingSearch"
                 class="search"
                 data-i18n-placeholder="search_transactions_placeholder"
-                placeholder="ابحث بالرقم الإشاري أو الموضوع أو رقم التسلسل أو الجهة..."
+                placeholder="ابحث بالرقم الإشاري أو التسلسل أو الموضوع أو المرفق أو المستخدم أو التاريخ..."
                 type="search"
               />
               <select id="outgoingSortFilter" class="view-sort-select" aria-label="ترتيب النتائج">
@@ -379,7 +379,7 @@
                 id="archiveSearch"
                 class="search"
                 data-i18n-placeholder="search_transactions_placeholder"
-                placeholder="ابحث بالرقم الإشاري أو الموضوع أو رقم التسلسل أو الجهة..."
+                placeholder="ابحث بالرقم الإشاري أو التسلسل أو الموضوع أو المرفق أو المستخدم أو التاريخ..."
                 type="search"
               />
               <select id="typeFilter">
@@ -599,6 +599,8 @@
             <form id="settingsForm" class="stacked-form">
               <label for="settingSystemName" data-i18n="setting_system_name_label">اسم المنظومة</label>
               <input id="settingSystemName" type="text" maxlength="120" required />
+              <label for="settingSystemSubtitle" data-i18n="setting_system_subtitle_label">الوصف الفرعي للمنظومة</label>
+              <input id="settingSystemSubtitle" type="text" maxlength="120" required />
               <label for="settingDefaultLanguage" data-i18n="setting_default_lang_label">اللغة الافتراضية</label>
               <select id="settingDefaultLanguage">
                 <option value="ar">العربية</option>
@@ -682,6 +684,19 @@
                 <option value="data" data-i18n="cat_data">بيانات</option>
                 <option value="other" data-i18n="cat_other">أخرى</option>
               </select>
+            </div>
+
+            <div id="fileTypesBatchBar" class="inline-batch-bar" hidden>
+              <span class="inline-batch-count">
+                <strong id="fileTypesSelectedCount">0</strong>
+                <span data-i18n="file_types_selected_label">صيغة محددة</span>
+              </span>
+              <div class="inline-batch-actions">
+                <button type="button" class="small-button" id="ftBatchEnableBtn" data-i18n="file_types_enable_selected">تفعيل المحدد</button>
+                <button type="button" class="small-button" id="ftBatchDisableBtn" data-i18n="file_types_disable_selected">تعطيل المحدد</button>
+                <button type="button" class="small-button delete-button" id="ftBatchDeleteBtn" data-i18n="file_types_delete_selected">حذف المحدد</button>
+                <button type="button" class="small-button" id="ftBatchClearBtn" data-i18n="batch_cancel">إلغاء التحديد</button>
+              </div>
             </div>
 
             <div id="fileTypesTable"></div>
@@ -1526,8 +1541,8 @@
     </div>
 
     <script src="./js/theme.js"></script>
-    <script src="./js/api.js?v=1.0.72"></script>
-    <script src="./js/i18n.js?v=1.0.72"></script>
-    <script src="./js/script.js?v=1.0.72"></script>
+    <script src="./js/api.js?v=1.0.73"></script>
+    <script src="./js/i18n.js?v=1.0.73"></script>
+    <script src="./js/script.js?v=1.0.73"></script>
   </body>
 </html>

@@ -42,8 +42,8 @@ test('GET /version returns current application version and header', async () => 
   const res = await apiRequest(context.app, employeeClient, 'GET', '/version');
   assert.equal(res.statusCode, 200);
   const body = res.json() as { version: string };
-  assert.equal(body.version, '1.0.72');
-  assert.equal(res.headers['x-app-version'], '1.0.72');
+  assert.equal(body.version, '1.0.73');
+  assert.equal(res.headers['x-app-version'], '1.0.73');
 });
 
 test('GET /settings returns default uploadMaxMb', async () => {
@@ -590,4 +590,32 @@ test('GET /documents?deletedOnly=true returns only deleted rows, and GET /audit?
   assert.equal(auditByArabicAction.statusCode, 200);
   const byActionItems = (auditByArabicAction.json() as { items: Array<{ action: string }> }).items;
   assert.ok(byActionItems.some((row) => row.action === 'document.deleted'));
+});
+
+test('systemSubtitle setting and batch file types work end to end', async () => {
+  const patchSubtitle = await apiRequest(context.app, adminClient, 'PATCH', '/settings', {
+    payload: { systemName: 'هاتف ليبيا', systemSubtitle: 'نظام الأرشيف المتكامل' },
+  });
+  assert.equal(patchSubtitle.statusCode, 200);
+  assert.equal((patchSubtitle.json() as { systemSubtitle: string }).systemSubtitle, 'نظام الأرشيف المتكامل');
+
+  const pubRes = await context.app.inject({ method: 'GET', url: '/api/v1/settings/public' });
+  assert.equal(pubRes.statusCode, 200);
+  assert.equal((pubRes.json() as { systemSubtitle: string }).systemSubtitle, 'نظام الأرشيف المتكامل');
+
+  await apiRequest(context.app, adminClient, 'PATCH', '/settings', {
+    payload: { systemSubtitle: 'الأرشيف الإلكتروني' },
+  });
+
+  const batchDisable = await apiRequest(context.app, adminClient, 'POST', '/settings/file-types/batch', {
+    payload: { action: 'disable', extensions: ['bmp', 'gif'] },
+  });
+  assert.equal(batchDisable.statusCode, 200);
+  assert.equal((batchDisable.json() as { affectedCount: number }).affectedCount, 2);
+
+  const batchEnable = await apiRequest(context.app, adminClient, 'POST', '/settings/file-types/batch', {
+    payload: { action: 'enable', extensions: ['bmp', 'gif'] },
+  });
+  assert.equal(batchEnable.statusCode, 200);
+  assert.equal((batchEnable.json() as { affectedCount: number }).affectedCount, 2);
 });

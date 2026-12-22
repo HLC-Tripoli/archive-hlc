@@ -119,6 +119,7 @@
     "department.updated": "تعديل إدارة أو قسم",
     "department.deleted": "حذف إدارة أو قسم",
     "setting.updated": "تعديل إعدادات المنظومة",
+    "file_type.batch_updated": "تحديث صيغ الملفات",
     "ticket.created": "فتح تذكرة دعم فني",
     "ticket.status_updated": "تحديث حالة تذكرة دعم",
     "ticket.message_added": "رد على تذكرة دعم",
@@ -137,7 +138,7 @@
   var LEGACY_DOCUMENTS_KEY = "hl_archive_data_v1";
   var LEGACY_DEPARTMENTS_KEY = "hl_archive_departments_v1";
 
-  var CURRENT_APP_VERSION = "1.0.72";
+  var CURRENT_APP_VERSION = "1.0.73";
 
   var notificationPollTimer = null;
   var updateCheckTimer = null;
@@ -220,12 +221,14 @@
     uploadMaxMb: 25,
     systemSettings: {
       systemName: "هاتف ليبيا",
+      systemSubtitle: "الأرشيف الإلكتروني",
       defaultLanguage: "ar",
       sessionTtlHours: 24,
       supportTicketsEnabled: true,
       uploadMaxMb: 25
     },
     selectedDocIds: new Set(),
+    selectedFileTypeExts: new Set(),
     activeTicketId: null,
     tickets: [],
     notifications: [],
@@ -297,13 +300,18 @@
   }
 
   function applySystemBranding() {
+    var isEn = window.I18N && window.I18N.getLanguage() === "en";
     var sysName = (state.systemSettings && state.systemSettings.systemName) || _t("brand_name");
+    var rawSub = (state.systemSettings && state.systemSettings.systemSubtitle) || _t("brand_sub");
+    var sysSub = (isEn && rawSub === "الأرشيف الإلكتروني") ? _t("brand_sub") : rawSub;
     document.querySelectorAll("[data-system-name]").forEach(function (node) {
       node.textContent = sysName;
     });
+    document.querySelectorAll("[data-system-subtitle]").forEach(function (node) {
+      node.textContent = sysSub;
+    });
     if (sysName) {
-      var suffix = window.I18N && window.I18N.getLanguage() === "en" ? "Electronic Archive" : "الأرشيف الإلكتروني";
-      document.title = sysName + " — " + suffix;
+      document.title = sysName + " - " + sysSub;
     }
   }
 
@@ -529,6 +537,8 @@
     if (warn) {
       warn.hidden = true;
       warn.textContent = "";
+      warn.removeAttribute("data-ref-doc-id");
+      warn.classList.remove("is-clickable");
     }
   }
 
@@ -560,6 +570,8 @@
             title: exact.title || "—",
             date: exact.date ? formatDate(exact.date) : "—"
           });
+          warn.setAttribute("data-ref-doc-id", exact.id);
+          warn.classList.add("is-clickable");
           warn.hidden = false;
         } else {
           hideReferenceWarning();
@@ -575,13 +587,13 @@
             '<div class="ref-suggestions-head">' + escapeHTML(_t("ref_suggestions_header")) + "</div>" +
             hints.map(function (h) {
               return (
-                '<div class="ref-suggestion-item' + (h.exactNormalized ? " is-exact-norm" : "") + '">' +
+                '<button type="button" class="ref-suggestion-item ref-suggestion-btn' + (h.exactNormalized ? " is-exact-norm" : "") + '" data-ref-doc-id="' + escapeHTML(h.id) + '">' +
                 '<div class="ref-suggestion-top">' +
                 '<span class="ref-suggestion-code">' + escapeHTML(h.reference) + "</span>" +
                 '<span class="ref-suggestion-meta">' + escapeHTML(getTypeLabel(h.type) + " — " + (h.date ? formatDate(h.date) : "—")) + "</span>" +
                 "</div>" +
                 '<div class="ref-suggestion-title">' + escapeHTML(h.title || "—") + "</div>" +
-                "</div>"
+                "</button>"
               );
             }).join("");
           box.hidden = false;
@@ -3681,6 +3693,7 @@
       var settingParts = [];
       if (d.uploadMaxMb !== undefined) settingParts.push("حد المرفقات: " + d.uploadMaxMb + " ميجابايت");
       if (d.systemName !== undefined) settingParts.push("اسم المنظومة: " + d.systemName);
+      if (d.systemSubtitle !== undefined) settingParts.push("العنوان الفرعي: " + d.systemSubtitle);
       if (d.defaultLanguage !== undefined) settingParts.push("اللغة الافتراضية: " + d.defaultLanguage);
       if (d.sessionTtlHours !== undefined) settingParts.push("مدة الجلسة: " + d.sessionTtlHours + " ساعة");
       if (d.supportTicketsEnabled !== undefined) {
@@ -3689,6 +3702,10 @@
       return settingParts.length
         ? "تعديل إعدادات النظام (" + settingParts.join(" — ") + ")"
         : "تعديل إعدادات النظام";
+    }
+    if (act === "file_type.batch_updated") {
+      var exts = Array.isArray(d.extensions) ? d.extensions.join(", ") : "";
+      return "تحديث جماعي لصيغ الملفات (" + (d.action || "") + (exts ? ": " + exts : "") + ")";
     }
 
     if (act === "ticket.created") {
@@ -3782,6 +3799,7 @@
       var data = await api.get("/settings/public");
       if (data) {
         if (data.systemName) state.systemSettings.systemName = data.systemName;
+        if (data.systemSubtitle) state.systemSettings.systemSubtitle = data.systemSubtitle;
         if (data.defaultLanguage) state.systemSettings.defaultLanguage = data.defaultLanguage;
         if (window.I18N && window.I18N.applyDefaultLanguage && data.defaultLanguage) {
           window.I18N.applyDefaultLanguage(data.defaultLanguage);
@@ -3800,6 +3818,7 @@
       state.systemSettings = {
         uploadMaxMb: data.uploadMaxMb || 25,
         systemName: data.systemName || "هاتف ليبيا",
+        systemSubtitle: data.systemSubtitle || "الأرشيف الإلكتروني",
         defaultLanguage: data.defaultLanguage || "ar",
         sessionTtlHours: data.sessionTtlHours || 24,
         supportTicketsEnabled: data.supportTicketsEnabled !== false
@@ -3807,6 +3826,7 @@
       var sel = el("maxUploadSizeSelect");
       if (sel) sel.value = String(state.uploadMaxMb);
       if (el("settingSystemName")) el("settingSystemName").value = state.systemSettings.systemName;
+      if (el("settingSystemSubtitle")) el("settingSystemSubtitle").value = state.systemSettings.systemSubtitle;
       if (el("settingDefaultLanguage")) el("settingDefaultLanguage").value = state.systemSettings.defaultLanguage;
       if (el("settingSessionHours")) el("settingSessionHours").value = String(state.systemSettings.sessionTtlHours);
       if (el("settingSupportTicketsEnabled")) {
@@ -3841,16 +3861,18 @@
     var form = el("settingsForm");
     var submitBtn = form ? form.querySelector('button[type="submit"]') : null;
     var systemName = el("settingSystemName").value.trim();
+    var systemSubtitle = el("settingSystemSubtitle") ? el("settingSystemSubtitle").value.trim() : "الأرشيف الإلكتروني";
     var defaultLanguage = el("settingDefaultLanguage").value;
     var sessionTtlHours = parseInt(el("settingSessionHours").value, 10);
     var supportTicketsEnabled = el("settingSupportTicketsEnabled")
       ? Boolean(el("settingSupportTicketsEnabled").checked)
       : true;
-    if (!systemName) return;
+    if (!systemName || !systemSubtitle) return;
     if (submitBtn) setBusy(submitBtn, true, _t("saving"));
     try {
       var res = await api.patch("/settings", {
         systemName: systemName,
+        systemSubtitle: systemSubtitle,
         defaultLanguage: defaultLanguage,
         sessionTtlHours: sessionTtlHours,
         supportTicketsEnabled: supportTicketsEnabled
@@ -3858,6 +3880,7 @@
       state.systemSettings = {
         uploadMaxMb: res.uploadMaxMb || state.uploadMaxMb,
         systemName: res.systemName || systemName,
+        systemSubtitle: res.systemSubtitle || systemSubtitle,
         defaultLanguage: res.defaultLanguage || defaultLanguage,
         sessionTtlHours: res.sessionTtlHours || sessionTtlHours,
         supportTicketsEnabled: res.supportTicketsEnabled !== false
@@ -4325,6 +4348,10 @@
     try {
       var data = await api.get("/settings/file-types");
       state.fileTypes = data.items || [];
+      var existing = new Set(state.fileTypes.map(function (f) { return f.extension; }));
+      state.selectedFileTypeExts.forEach(function (ext) {
+        if (!existing.has(ext)) state.selectedFileTypeExts.delete(ext);
+      });
       renderFileTypesTable();
     } catch (error) {
       renderError(container, errorMessage(error));
@@ -4345,6 +4372,18 @@
       case "archive": return "🗜️";
       case "data": return "💾";
       default: return "📁";
+    }
+  }
+
+  function updateFileTypesBatchBar() {
+    var bar = el("fileTypesBatchBar");
+    var countEl = el("fileTypesSelectedCount");
+    if (!bar) return;
+    var count = state.selectedFileTypeExts.size;
+    bar.hidden = count === 0;
+    bar.classList.toggle("is-hidden", count === 0);
+    if (countEl) {
+      countEl.textContent = String(count);
     }
   }
 
@@ -4369,10 +4408,14 @@
 
     if (!filtered.length) {
       renderEmpty(container, _t("no_results_found"));
+      updateFileTypesBatchBar();
       return;
     }
 
     var isEn = window.I18N && window.I18N.getLanguage() === "en";
+    var allSelected = filtered.every(function (item) {
+      return state.selectedFileTypeExts.has(item.extension);
+    });
     var headers = [
       _t("col_extension"),
       _t("col_description"),
@@ -4391,6 +4434,7 @@
         var deleteLabel = isEn ? "Delete" : "حذف";
         var statusLabel = item.isEnabled ? _t("active") : _t("disabled");
         var statusBadgeClass = item.isEnabled ? "badge-active" : "badge-inactive";
+        var isChecked = state.selectedFileTypeExts.has(item.extension) ? " checked" : "";
 
         var actions = [
           '<button type="button" class="small-button" data-file-type-action="toggle" data-ext="' +
@@ -4407,6 +4451,9 @@
 
         return (
           "<tr>" +
+          '<td class="col-select"><input type="checkbox" class="file-type-select-checkbox" data-ft-ext="' +
+            escapeHTML(item.extension) +
+            '" aria-label="select_' + escapeHTML(item.extension) + '"' + isChecked + "></td>" +
           '<td><span class="ext-badge">.' + escapeHTML(item.extension) + "</span></td>" +
           "<td>" + escapeHTML(desc) + "</td>" +
           '<td><span class="cat-badge">' + getCategoryIcon(item.category) + " " + escapeHTML(getCategoryLabel(item.category)) + "</span></td>" +
@@ -4420,10 +4467,32 @@
 
     container.innerHTML =
       '<div class="table-wrap"><table><thead><tr>' +
+      '<th class="col-select"><input type="checkbox" id="selectAllFileTypes" class="table-select-all" aria-label="select_all_file_types"' +
+      (allSelected ? " checked" : "") +
+      "></th>" +
       headers.map(function (h) { return "<th>" + escapeHTML(h) + "</th>"; }).join("") +
       "</tr></thead><tbody>" +
       rows +
       "</tbody></table></div>";
+    updateFileTypesBatchBar();
+  }
+
+  async function runFileTypesBatch(action) {
+    var extensions = Array.from(state.selectedFileTypeExts);
+    if (!extensions.length) return;
+    if (action === "delete") {
+      var confirmed = await confirmDialog(_t("file_types_batch_delete_confirm", { count: extensions.length }));
+      if (!confirmed) return;
+    }
+    try {
+      await api.post("/settings/file-types/batch", { extensions: extensions, action: action });
+      state.selectedFileTypeExts.clear();
+      toast(_t("file_types_batch_done"));
+      await loadSettingsFileTypes();
+      await loadActiveFileTypes();
+    } catch (err) {
+      toast(errorMessage(err), "error");
+    }
   }
 
   async function handleFileTypeAction(button) {
@@ -5373,8 +5442,18 @@
       });
     }
     if (el("referenceSuggestions")) {
-      el("referenceSuggestions").addEventListener("click", function () {
+      el("referenceSuggestions").addEventListener("click", function (event) {
+        var btn = event.target.closest("[data-ref-doc-id]");
         hideReferenceSuggestions();
+        if (btn && btn.dataset.refDocId) {
+          openDocumentDetail(btn.dataset.refDocId);
+        }
+      });
+    }
+    if (el("referenceSimilarityWarning")) {
+      el("referenceSimilarityWarning").addEventListener("click", function () {
+        var docId = el("referenceSimilarityWarning").dataset.refDocId;
+        if (docId) openDocumentDetail(docId);
       });
     }
     if (el("senderEditButton")) {
@@ -5482,6 +5561,52 @@
       el("fileTypesTable").addEventListener("click", function (event) {
         var btn = event.target.closest("[data-file-type-action]");
         if (btn) handleFileTypeAction(btn);
+      });
+      el("fileTypesTable").addEventListener("change", function (event) {
+        var target = event.target;
+        if (!target) return;
+        if (target.id === "selectAllFileTypes") {
+          var checkboxes = el("fileTypesTable").querySelectorAll(".file-type-select-checkbox");
+          checkboxes.forEach(function (cb) {
+            var ext = cb.dataset.ftExt;
+            if (!ext) return;
+            cb.checked = target.checked;
+            if (target.checked) state.selectedFileTypeExts.add(ext);
+            else state.selectedFileTypeExts.delete(ext);
+          });
+          updateFileTypesBatchBar();
+          return;
+        }
+        if (target.classList.contains("file-type-select-checkbox")) {
+          var ftExt = target.dataset.ftExt;
+          if (ftExt) {
+            if (target.checked) state.selectedFileTypeExts.add(ftExt);
+            else state.selectedFileTypeExts.delete(ftExt);
+            var allBoxes = Array.prototype.slice.call(
+              el("fileTypesTable").querySelectorAll(".file-type-select-checkbox")
+            );
+            var selectAllBox = el("selectAllFileTypes");
+            if (selectAllBox && allBoxes.length) {
+              selectAllBox.checked = allBoxes.every(function (cb) { return cb.checked; });
+            }
+            updateFileTypesBatchBar();
+          }
+        }
+      });
+    }
+    if (el("ftBatchEnableBtn")) {
+      el("ftBatchEnableBtn").addEventListener("click", function () { runFileTypesBatch("enable"); });
+    }
+    if (el("ftBatchDisableBtn")) {
+      el("ftBatchDisableBtn").addEventListener("click", function () { runFileTypesBatch("disable"); });
+    }
+    if (el("ftBatchDeleteBtn")) {
+      el("ftBatchDeleteBtn").addEventListener("click", function () { runFileTypesBatch("delete"); });
+    }
+    if (el("ftBatchClearBtn")) {
+      el("ftBatchClearBtn").addEventListener("click", function () {
+        state.selectedFileTypeExts.clear();
+        renderFileTypesTable();
       });
     }
 

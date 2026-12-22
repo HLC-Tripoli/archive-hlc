@@ -480,3 +480,71 @@ test('POST /files/check-duplicate detects active SHA-256 matches, enforces depar
   assert.equal(archivedCheck.statusCode, 200);
   assert.equal((archivedCheck.json() as { duplicates: unknown[] }).duplicates.length, 0);
 });
+
+test('File upload, download, replace, and delete enforce department document-type permissions', async () => {
+  const bytesV1 = Buffer.from('%PDF-1.4\n%dept-perm-v1\n%%EOF\n');
+  const bytesV2 = Buffer.from('%PDF-1.4\n%dept-perm-v2\n%%EOF\n');
+
+  const deptRes = await context.pool.query<{ id: string }>(
+    `INSERT INTO departments (name, permissions)
+     VALUES ('قسم مقيد للمرفقات', ARRAY['incoming', 'outgoing'])
+     RETURNING id`,
+  );
+  const restrictedDeptId = deptRes.rows[0]!.id;
+
+  await createTestUser(context.pool, {
+    username: 'restricted-file-emp',
+    role: 'employee',
+    departmentId: restrictedDeptId,
+    permissions: ['view', 'create', 'edit', 'attach_view', 'attach_upload', 'attach_delete'],
+  });
+  const restrictedClient = await loginClient(context.app, 'restricted-file-emp');
+
+  const docRes = await apiRequest(context.app, adminClient, 'POST', '/documents', {
+    payload: {
+      type: 'report',
+      date: '2026-12-20',
+      title: 'تقرير مقيد عن القسم',
+      notes: 'ملاحظات التقرير',
+      departmentId: restrictedDeptId,
+    },
+  });
+  assert.equal(docRes.statusCode, 201, docRes.body);
+  const reportDocId = (docRes.json() as { document: { id: string } }).document.id;
+
+  const up1Fixture = multipartFixture({
+    filename: 'restricted-v1.pdf',
+    contentType: 'application/pdf',
+    content: bytesV1,
+  });
+  const up1 = await apiRequest(context.app, adminClient, 'POST', `/documents/${reportDocId}/files`, {
+    payload: up1Fixture.payload,
+    headers: up1Fixture.headers,
+  });
+  assert.equal(up1.statusCode, 201, up1.body);
+  const activeFileId = (up1.json() as { file: { id: string } }).file.id;
+
+  const repFixture = multipartFixture({
+    filename: 'restricted-v2.pdf',
+    contentType: 'application/pdf',
+    content: bytesV2,
+  });
+
+  const empUpload = await apiRequest(context.app, restrictedClient, 'POST', `/documents/${reportDocId}/files`, {
+    payload: up1Fixture.payload,
+    headers: up1Fixture.headers,
+  });
+  assert.equal(empUpload.statusCode, 403);
+
+  const empDownload = await apiRequest(context.app, restrictedClient, 'GET', `/files/${activeFileId}/download`);
+  assert.equal(empDownload.statusCode, 403);
+
+  const empReplace = await apiRequest(context.app, restrictedClient, 'POST', `/files/${activeFileId}/replace`, {
+    payload: repFixture.payload,
+    headers: repFixture.headers,
+  });
+  assert.equal(empReplace.statusCode, 403);
+
+  const empDelete = await apiRequest(context.app, restrictedClient, 'DELETE', `/files/${activeFileId}`);
+  assert.equal(empDelete.statusCode, 403);
+});

@@ -47,6 +47,7 @@ const AUDIT_ACTION_KEYWORDS: Record<string, string> = {
   'auth.password.changed': 'تغيير كلمة المرور password changed',
   'document.created': 'تسجيل معاملة جديدة document created',
   'document.updated': 'تعديل بيانات المعاملة تعديل معاملة document updated',
+  'file_type.batch_updated': 'تحديث صيغ الملفات المسموحة file types batch',
   'document.deleted': 'حذف المعاملة سلة المحذوفات حذف معاملة document deleted',
   'document.restored': 'استعادة المعاملة من سلة المحذوفات document restored',
   'document.purged': 'حذف نهائي للمعاملة purge',

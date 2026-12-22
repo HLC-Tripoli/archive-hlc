@@ -7,8 +7,8 @@ import { ApiError } from '../lib/errors.js';
 import {
   assertDepartmentPermission,
   assertPermission,
+  docTypeToDeptPerm,
   hasDepartmentPermission,
-  type DepartmentPermission,
 } from '../lib/permissions.js';
 import type { SessionUserInfo } from '../services/sessions.js';
 import { isUuid } from '../lib/validation.js';
@@ -133,11 +133,6 @@ function auditContextOf(request: {
     ip: request.ip,
     userAgent: typeof userAgent === 'string' && userAgent.length > 0 ? userAgent.slice(0, 500) : null,
   };
-}
-
-function docTypeToDeptPerm(type: DocumentTypeDb): DepartmentPermission {
-  if (type === 'other_attachments' || type === 'custody') return 'other';
-  return type as DepartmentPermission;
 }
 
 function allowedDocTypesForUser(user: SessionUserInfo): DocumentTypeDb[] | undefined {
