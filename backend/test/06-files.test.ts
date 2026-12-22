@@ -573,11 +573,13 @@ test('File replace and restore enforce department document-type permissions', as
 
   // Admin creates a 'report' document in that department and uploads + replaces an attachment
   const docRes = await apiRequest(context.app, adminClient, 'POST', '/documents', {
-    type: 'report',
-    date: '2026-12-20',
-    title: 'تقرير مقيد عن القسم',
-    notes: 'ملاحظات التقرير',
-    departmentId: restrictedDeptId,
+    payload: {
+      type: 'report',
+      date: '2026-12-20',
+      title: 'تقرير مقيد عن القسم',
+      notes: 'ملاحظات التقرير',
+      departmentId: restrictedDeptId,
+    },
   });
   assert.equal(docRes.statusCode, 201, docRes.body);
   const reportDocId = (docRes.json() as { document: { id: string } }).document.id;
