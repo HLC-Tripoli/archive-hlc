@@ -3,7 +3,12 @@ import type { Pool } from 'pg';
 import type { AppConfig } from '../config.js';
 import { resolveDocumentAccessScope } from '../lib/access.js';
 import { ApiError } from '../lib/errors.js';
-import { assertPermission, hasPermission } from '../lib/permissions.js';
+import {
+  assertDepartmentPermission,
+  assertPermission,
+  docTypeToDeptPerm,
+  hasPermission,
+} from '../lib/permissions.js';
 import { isUuid } from '../lib/validation.js';
 import type { AuthGuards } from '../plugins/auth.js';
 import { writeAudit } from '../services/audit.js';
@@ -80,8 +85,8 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRoutesDeps): 
 
       // نطاق الموظف شرط في استعلام المعاملة الأم نفسه، فلا يكفي إخفاء المرفق
       // في الواجهة أو الاعتماد على فحص سابق منفصل.
-      const document = await pool.query<{ id: string; deleted_at: Date | null }>(
-        `SELECT id, deleted_at
+      const document = await pool.query<{ id: string; doc_type: string; deleted_at: Date | null }>(
+        `SELECT id, doc_type::text AS doc_type, deleted_at
            FROM documents
           WHERE id = $1
             AND ($2::boolean OR department_id = $3)`,
@@ -92,6 +97,7 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRoutesDeps): 
       if (documentRow.deleted_at) {
         throw ApiError.conflict('deleted_document', 'لا يمكن إضافة مرفقات إلى معاملة محذوفة.');
       }
+      assertDepartmentPermission(request.authUser!, docTypeToDeptPerm(documentRow.doc_type));
 
       if (!request.isMultipart()) {
         throw ApiError.badRequest('invalid_content_type', 'يجب إرسال الملف باستخدام multipart/form-data.');
@@ -159,6 +165,7 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRoutesDeps): 
       if (found.document.deletedAt && !access.isAdmin) {
         throw ApiError.notFound('الملف غير موجود.');
       }
+      assertDepartmentPermission(request.authUser!, docTypeToDeptPerm(found.document.type));
       assertSupportedProvider(request, found.file, storage);
 
       const object = await storage.getObject(found.file.storageKey);
@@ -199,6 +206,7 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRoutesDeps): 
       if (found.document.deletedAt && !access.isAdmin) {
         throw ApiError.notFound('الملف غير موجود.');
       }
+      assertDepartmentPermission(request.authUser!, docTypeToDeptPerm(found.document.type));
       assertSupportedProvider(request, found.file, storage);
       if (!isInlinePreviewable(found.file.mimeType)) {
         throw new ApiError(
@@ -264,6 +272,7 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRoutesDeps): 
       if (!found || found.document.deletedAt || found.file.archivedAt) {
         throw ApiError.notFound('الملف غير موجود.');
       }
+      assertDepartmentPermission(user, docTypeToDeptPerm(found.document.type));
 
       if (!request.isMultipart()) {
         throw ApiError.badRequest('invalid_content_type', 'يجب إرسال الملف باستخدام multipart/form-data.');
@@ -339,6 +348,7 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRoutesDeps): 
       if (found.document.deletedAt && !access.isAdmin) {
         throw ApiError.notFound('الملف غير موجود.');
       }
+      assertDepartmentPermission(request.authUser!, docTypeToDeptPerm(found.document.type));
       assertPermission(request.authUser!, 'attach_delete');
 
       const archived = await archiveFileRow(pool, id, request.authUser!.id, 'removed');
@@ -377,7 +387,13 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRoutesDeps): 
 
       const restored = await restoreArchivedFile(
         { pool, storage },
-        { fileId: id, userId: user.id, access },
+        {
+          fileId: id,
+          userId: user.id,
+          access,
+          assertDocTypeAllowed: (docType) =>
+            assertDepartmentPermission(user, docTypeToDeptPerm(docType)),
+        },
       );
 
       await writeAudit(

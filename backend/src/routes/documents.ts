@@ -7,6 +7,7 @@ import { ApiError } from '../lib/errors.js';
 import {
   assertDepartmentPermission,
   assertPermission,
+  docTypeToDeptPerm,
   hasDepartmentPermission,
   hasPermission,
   type DepartmentPermission,
@@ -139,11 +140,6 @@ function auditContextOf(request: {
     ip: request.ip,
     userAgent: typeof userAgent === 'string' && userAgent.length > 0 ? userAgent.slice(0, 500) : null,
   };
-}
-
-function docTypeToDeptPerm(type: DocumentTypeDb): DepartmentPermission {
-  if (type === 'other_attachments' || type === 'custody') return 'other';
-  return type as DepartmentPermission;
 }
 
 function allowedDocTypesForUser(user: SessionUserInfo): DocumentTypeDb[] | undefined {

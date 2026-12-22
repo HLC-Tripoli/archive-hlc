@@ -45,6 +45,14 @@ export const DEFAULT_DEPARTMENT_PERMISSIONS: readonly DepartmentPermission[] = [
   'report',
 ];
 
+export function docTypeToDeptPerm(type: string): DepartmentPermission {
+  if (type === 'other_attachments' || type === 'custody') return 'other';
+  if ((DEPARTMENT_PERMISSIONS as readonly string[]).includes(type)) {
+    return type as DepartmentPermission;
+  }
+  return 'other';
+}
+
 export function hasDepartmentPermission(
   user: SessionUserInfo,
   permission: DepartmentPermission,

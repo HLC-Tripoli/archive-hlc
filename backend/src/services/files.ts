@@ -273,7 +273,7 @@ export interface StoredFileWithDocument {
     documentId: string;
     archivedAt: Date | null;
   };
-  document: { id: string; reference: string; deletedAt: Date | null };
+  document: { id: string; reference: string; type: string; deletedAt: Date | null };
 }
 
 export async function getFileWithDocument(
@@ -287,12 +287,13 @@ export async function getFileWithDocument(
     document_id: string;
     archived_at: Date | null;
     doc_reference: string;
+    doc_type: string;
     doc_deleted_at: Date | null;
   }>(
     `SELECT f.id, f.original_name, f.mime_type, f.size_bytes, f.checksum_sha256, f.created_at,
             f.storage_key, f.storage_provider, f.document_id, f.archived_at,
             uploader.display_name AS uploaded_by_name,
-            doc.reference AS doc_reference, doc.deleted_at AS doc_deleted_at
+            doc.reference AS doc_reference, doc.doc_type::text AS doc_type, doc.deleted_at AS doc_deleted_at
        FROM document_files f
        JOIN documents doc ON doc.id = f.document_id
        LEFT JOIN users uploader ON uploader.id = f.uploaded_by
@@ -310,7 +311,12 @@ export async function getFileWithDocument(
       documentId: row.document_id,
       archivedAt: row.archived_at,
     },
-    document: { id: row.document_id, reference: row.doc_reference, deletedAt: row.doc_deleted_at },
+    document: {
+      id: row.document_id,
+      reference: row.doc_reference,
+      type: row.doc_type,
+      deletedAt: row.doc_deleted_at,
+    },
   };
 }
 
@@ -347,6 +353,7 @@ export interface RestoreArchivedFileInput {
   fileId: string;
   userId: string;
   access: DocumentAccessScope;
+  assertDocTypeAllowed?: (docType: string) => void;
 }
 
 /**
@@ -368,11 +375,12 @@ export async function restoreArchivedFile(
     storage_provider: string;
     storage_key: string;
     archived_at: Date | null;
+    doc_type: string;
     doc_deleted_at: Date | null;
   }>(
     `SELECT f.id, f.document_id, f.original_name, f.mime_type, f.size_bytes,
             f.checksum_sha256, f.original_checksum_sha256, f.storage_provider, f.storage_key,
-            f.archived_at, doc.deleted_at AS doc_deleted_at
+            f.archived_at, doc.doc_type::text AS doc_type, doc.deleted_at AS doc_deleted_at
        FROM document_files f
        JOIN documents doc ON doc.id = f.document_id
       WHERE f.id = $1
@@ -383,6 +391,7 @@ export async function restoreArchivedFile(
   if (!src || src.doc_deleted_at) {
     throw ApiError.notFound('الملف غير موجود.');
   }
+  input.assertDocTypeAllowed?.(src.doc_type);
   if (!src.archived_at) {
     throw ApiError.conflict('file_not_archived', 'هذا المرفق نشط بالفعل ولا يحتاج إلى استعادة.');
   }

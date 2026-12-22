@@ -4108,6 +4108,12 @@
         : "";
       return "تعديل بيانات المعاملة" + docContext + fieldNames;
     }
+    if (act === "document.edit_restored") {
+      var restoredFields = Array.isArray(d.changedFields) && d.changedFields.length
+        ? " — الحقول: " + d.changedFields.map(getHistoryFieldLabel).join("، ")
+        : "";
+      return "استعادة تعديل سابق" + docContext + restoredFields;
+    }
     if (act === "document.deleted") {
       return "حذف المعاملة" + docContext;
     }
@@ -4130,6 +4136,9 @@
     if (act === "file.replaced") {
       var pair = (d.oldName || d.previousName || "ملف") + " ← " + (d.newName || fileName || "ملف");
       return "استبدال ملف مرفق: " + pair + docContext;
+    }
+    if (act === "file.restored") {
+      return "استعادة نسخة سابقة لمرفق: " + (fileName || "ملف") + docContext;
     }
     if (act === "file.archived" || act === "file.deleted") {
       return "أرشفة/حذف ملف مرفق: " + (fileName || "ملف") + docContext;
