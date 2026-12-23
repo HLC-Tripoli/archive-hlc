@@ -2963,15 +2963,19 @@
       if (auditInfo) {
         var addedBy = doc.createdByName || "—";
         var addedAt = formatDateTime(doc.createdAt);
-        var modifiedBy = doc.updatedByName || doc.createdByName || "—";
-        var modifiedAt = formatDateTime(doc.updatedAt || doc.createdAt);
-        auditInfo.innerHTML =
+        var auditHtml =
           "<div><strong>" + escapeHTML(_t("col_added_by") || "أُضيف بواسطة") + ": </strong>" +
           escapeHTML(addedBy) +
-          " <span style='opacity:0.75;'>(" + escapeHTML(addedAt) + ")</span></div>" +
-          "<div style='margin-top: 6px;'><strong>" + escapeHTML(_t("col_modified_by") || "آخر تعديل بواسطة") + ": </strong>" +
-          escapeHTML(modifiedBy) +
-          " <span style='opacity:0.75;'>(" + escapeHTML(modifiedAt) + ")</span></div>";
+          " <span style='opacity:0.75;'>(" + escapeHTML(addedAt) + ")</span></div>";
+        if (doc.hasEdits) {
+          var modifiedBy = doc.lastEditedByName || doc.updatedByName || "—";
+          var modifiedAt = formatDateTime(doc.lastEditedAt || doc.updatedAt);
+          auditHtml +=
+            "<div style='margin-top: 6px;'><strong>" + escapeHTML(_t("col_modified_by") || "آخر تعديل بواسطة") + ": </strong>" +
+            escapeHTML(modifiedBy) +
+            " <span style='opacity:0.75;'>(" + escapeHTML(modifiedAt) + ")</span></div>";
+        }
+        auditInfo.innerHTML = auditHtml;
       }
       showModal("editAttachmentModal");
     } catch (err) {
@@ -3310,10 +3314,12 @@
           [_t("col_attachment_name") || "اسم المرفق / المستند", doc.title || "—"],
           [_t("field_dept"), doc.department ? doc.department.name : _t("unspecified")],
           [_t("field_created_at"), formatDateTime(doc.createdAt)],
-          [_t("col_added_by") || "أُضيف بواسطة", doc.createdByName || "—"],
-          [_t("col_modified_date") || "تاريخ آخر تعديل", formatDateTime(doc.updatedAt || doc.createdAt)],
-          [_t("col_modified_by") || "آخر تعديل بواسطة", doc.updatedByName || doc.createdByName || "—"]
+          [_t("col_added_by") || "أُضيف بواسطة", doc.createdByName || "—"]
         ];
+        if (doc.hasEdits) {
+          fields.push([_t("col_modified_date") || "تاريخ آخر تعديل", formatDateTime(doc.lastEditedAt || doc.updatedAt)]);
+          fields.push([_t("col_modified_by") || "آخر تعديل بواسطة", doc.lastEditedByName || doc.updatedByName || "—"]);
+        }
       } else {
         var isOtherSimple =
           doc.type === "other" ||
@@ -3361,10 +3367,12 @@
         fields = fields.concat([
           [_t("field_notes"), doc.notes || "—"],
           [_t("field_created_by"), doc.createdByName || "—"],
-          [_t("field_created_at"), formatDateTime(doc.createdAt)],
-          [_t("field_updated_by"), doc.updatedByName || "—"],
-          [_t("field_updated_at"), formatDateTime(doc.updatedAt)]
+          [_t("field_created_at"), formatDateTime(doc.createdAt)]
         ]);
+        if (doc.hasEdits) {
+          fields.push([_t("field_updated_by"), doc.lastEditedByName || doc.updatedByName || "—"]);
+          fields.push([_t("field_updated_at"), formatDateTime(doc.lastEditedAt || doc.updatedAt)]);
+        }
       }
       if (deleted) {
         fields.push([_t("field_deleted_by"), doc.deletedByName || "—"]);

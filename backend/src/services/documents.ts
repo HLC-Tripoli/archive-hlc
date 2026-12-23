@@ -76,6 +76,9 @@ export interface DocumentListItem {
 
 export interface DocumentDetail extends DocumentListItem {
   notes: string;
+  hasEdits: boolean;
+  lastEditedAt: Date | null;
+  lastEditedByName: string | null;
   deletedByName: string | null;
   restoredAt: Date | null;
   files: FileRecordPublic[];
@@ -370,11 +373,28 @@ export async function getDocumentById(
   );
   const row = rows[0];
   if (!row) return null;
-  const files = await listFilesForDocument(db, id);
+  const [files, lastEditRes] = await Promise.all([
+    listFilesForDocument(db, id),
+    db.query<{ actor_name: string | null; created_at: Date }>(
+      `SELECT coalesce(u.display_name, a.actor_username) AS actor_name, a.created_at
+         FROM audit_log a
+         LEFT JOIN users u ON u.id = a.actor_user_id
+        WHERE a.entity_type = 'document'
+          AND a.entity_id = $1
+          AND a.action IN ('document.updated', 'document.edit_restored')
+        ORDER BY a.created_at DESC, a.id DESC
+        LIMIT 1`,
+      [id],
+    ),
+  ]);
+  const lastEdit = lastEditRes.rows[0] ?? null;
   return {
     ...toListItem(row),
     notes: row.notes,
     updatedByName: row.updated_by_name,
+    hasEdits: Boolean(lastEdit),
+    lastEditedAt: lastEdit ? lastEdit.created_at : null,
+    lastEditedByName: lastEdit ? lastEdit.actor_name : null,
     deletedByName: row.deleted_by_name,
     restoredAt: row.restored_at,
     files,

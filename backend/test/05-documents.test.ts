@@ -840,7 +840,10 @@ test('GET /documents supports normalized separator search, uploader/file/type/da
     },
   });
   assert.equal(createRes.statusCode, 201, createRes.body);
-  const docId = (createRes.json() as { document: { id: string } }).document.id;
+  const createdDetail = (createRes.json() as { document: { id: string; hasEdits: boolean; lastEditedAt: string | null } }).document;
+  const docId = createdDetail.id;
+  assert.equal(createdDetail.hasEdits, false);
+  assert.equal(createdDetail.lastEditedAt, null);
 
   await context.pool.query(
     `INSERT INTO document_files
@@ -914,7 +917,10 @@ test('POST /documents/:id/history/:auditId/restore rewinds document state and de
     },
   });
   assert.equal(createRes.statusCode, 201, createRes.body);
-  const docId = (createRes.json() as { document: { id: string } }).document.id;
+  const createdDetail = (createRes.json() as { document: { id: string; hasEdits: boolean; lastEditedAt: string | null } }).document;
+  const docId = createdDetail.id;
+  assert.equal(createdDetail.hasEdits, false);
+  assert.equal(createdDetail.lastEditedAt, null);
 
   // Verify party-options & sender/recipient exact filtering
   const partiesRes = await apiRequest(context.app, editorClient, 'GET', '/documents/party-options');
@@ -988,6 +994,7 @@ test('POST /documents/:id/history/:auditId/restore rewinds document state and de
   assert.equal(beforeBody.deletedEventsCount, 2);
   assert.equal(beforeBody.document.title, 'العنوان الأول');
   assert.equal(beforeBody.document.notes, 'ملاحظة أولى');
+  assert.equal((beforeBody.document as { hasEdits?: boolean }).hasEdits, false);
 
   const histAfter = await apiRequest(context.app, editorClient, 'GET', `/documents/${docId}/history`);
   const eventsAfter = (histAfter.json() as { events: Array<{ id: string; action: string }> }).events;
