@@ -379,13 +379,15 @@ export async function restoreArchivedFile(
       storage_provider: string;
       storage_key: string;
       archived_at: Date | null;
+      replaced_by_file_id: string | null;
       created_at: Date;
       doc_type: string;
       doc_deleted_at: Date | null;
     }>(
       `SELECT f.id, f.document_id, f.original_name, f.mime_type, f.size_bytes,
               f.checksum_sha256, f.storage_provider, f.storage_key,
-              f.archived_at, f.created_at, doc.doc_type::text AS doc_type, doc.deleted_at AS doc_deleted_at
+              f.archived_at, f.replaced_by_file_id, f.created_at,
+              doc.doc_type::text AS doc_type, doc.deleted_at AS doc_deleted_at
          FROM document_files f
          JOIN documents doc ON doc.id = f.document_id
         WHERE f.id = $1
@@ -402,29 +404,43 @@ export async function restoreArchivedFile(
       throw ApiError.conflict('file_not_archived', 'هذا المرفق نشط بالفعل ولا يحتاج إلى استعادة.');
     }
 
-    // حذف المرفقات النشطة أو المؤرشفة التي أضيفت/استُبدلت عند أو بعد تاريخ أرشفة هذه النسخة.
-    const toRemoveRes = await client.query<{ id: string; storage_key: string }>(
-      `DELETE FROM document_files
-        WHERE document_id = $1
-          AND id <> $2
-          AND (
-            (archived_at IS NULL AND created_at >= $3)
-            OR (archived_at IS NOT NULL AND archived_at > $3)
-          )
-        RETURNING id, storage_key`,
-      [src.document_id, src.id, src.archived_at],
-    );
-    removedKeys = toRemoveRes.rows.map((r) => r.storage_key);
-
-    // إعادة تفعيل النسخة المؤرشفة مباشرةً كمرفق نشط
+    // إعادة تفعيل النسخة المؤرشفة وفك أي ربط سابق بسلسلة الاستبدال قبل حذف النسخ الأحدث
     await client.query(
       `UPDATE document_files
           SET archived_at = NULL,
               archived_reason = NULL,
-              archived_by = NULL
+              archived_by = NULL,
+              replaced_by_file_id = NULL
         WHERE id = $1`,
       [src.id],
     );
+
+    // حذف المرفقات الأحدث: نتتبع سلسلة replaced_by_file_id بدقة (بدءاً من البديل المباشر)
+    // بالإضافة إلى أي مرفقات أُضيفت أو أُرشفَت بعد تاريخ أرشفة هذه النسخة.
+    const toRemoveRes = await client.query<{ id: string; storage_key: string }>(
+      `WITH RECURSIVE chain AS (
+         SELECT id, replaced_by_file_id
+           FROM document_files
+          WHERE id = $4::uuid
+            AND document_id = $1
+         UNION
+         SELECT f.id, f.replaced_by_file_id
+           FROM document_files f
+           JOIN chain c ON f.id = c.replaced_by_file_id
+          WHERE f.document_id = $1
+       )
+       DELETE FROM document_files
+        WHERE document_id = $1
+          AND id <> $2
+          AND (
+            id IN (SELECT id FROM chain)
+            OR (archived_at IS NULL AND created_at >= $3)
+            OR (archived_at IS NOT NULL AND archived_at > $3)
+          )
+        RETURNING id, storage_key`,
+      [src.document_id, src.id, src.archived_at, src.replaced_by_file_id],
+    );
+    removedKeys = toRemoveRes.rows.map((r) => r.storage_key);
 
     // حذف أحداث المرفقات الأحدث من نقطة الأرشفة في سجل التدقيق
     const delAuditRes = await client.query(
