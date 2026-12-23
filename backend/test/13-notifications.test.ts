@@ -131,3 +131,88 @@ test('Notifications workflow: list, unread-count, read, read-all, and triggers',
   const adminNotifsAfterClear = await apiRequest(context.app, adminClient, 'GET', '/notifications');
   assert.equal((adminNotifsAfterClear.json() as { items: unknown[] }).items.length, 0);
 });
+
+test('Broadcast notifications: audience targeting, sender exclusion, history search, and cascading single/bulk delete', async () => {
+  await createTestUser(context.pool, { username: 'admin2', role: 'admin' });
+  const admin2Client = await loginClient(context.app, 'admin2');
+
+  // Employee cannot access admin broadcast endpoints
+  const forbiddenList = await apiRequest(context.app, employeeClient, 'GET', '/notifications/broadcasts');
+  assert.equal(forbiddenList.statusCode, 403);
+  const forbiddenSend = await apiRequest(context.app, employeeClient, 'POST', '/notifications/broadcasts', {
+    payload: { audience: 'all', title: 'اختبار', body: 'رسالة غير مصرح بها' },
+  });
+  assert.equal(forbiddenSend.statusCode, 403);
+
+  // 1. Send to ALL -> employee & admin2 get it, sending admin does NOT
+  const allRes = await apiRequest(context.app, adminClient, 'POST', '/notifications/broadcasts', {
+    payload: { audience: 'all', title: 'صيانة مجدولة', body: 'ستتوقف المنظومة لمدة 10 دقائق.' },
+  });
+  assert.equal(allRes.statusCode, 201);
+  const allBroadcast = allRes.json() as { id: string; recipientCount: number; audience: string };
+  assert.equal(allBroadcast.audience, 'all');
+  assert.equal(allBroadcast.recipientCount, 2);
+
+  const senderNotifs = await apiRequest(context.app, adminClient, 'GET', '/notifications');
+  assert.equal((senderNotifs.json() as { items: unknown[] }).items.length, 0);
+
+  const empNotifs1 = await apiRequest(context.app, employeeClient, 'GET', '/notifications');
+  assert.equal((empNotifs1.json() as { unreadCount: number; items: Array<{ type: string; title: string }> }).unreadCount, 1);
+  assert.equal((empNotifs1.json() as { items: Array<{ type: string; title: string }> }).items[0]?.type, 'broadcast');
+
+  const admin2Notifs1 = await apiRequest(context.app, admin2Client, 'GET', '/notifications');
+  assert.equal((admin2Notifs1.json() as { unreadCount: number }).unreadCount, 1);
+
+  // 2. Send to EMPLOYEES only -> employee gets it, admin2 does NOT
+  const empOnlyRes = await apiRequest(context.app, adminClient, 'POST', '/notifications/broadcasts', {
+    payload: { audience: 'employees', title: 'تنبيه للموظفين', body: 'يرجى تحديث الملفات.' },
+  });
+  assert.equal(empOnlyRes.statusCode, 201);
+  const empBroadcast = empOnlyRes.json() as { id: string; recipientCount: number };
+  assert.equal(empBroadcast.recipientCount, 1);
+
+  // 3. Send to ADMINS only -> admin2 gets it, employee & sender do NOT
+  const admOnlyRes = await apiRequest(context.app, adminClient, 'POST', '/notifications/broadcasts', {
+    payload: { audience: 'admins', title: 'اجتماع المديرين', body: 'الساعة 10 صباحاً.' },
+  });
+  assert.equal(admOnlyRes.statusCode, 201);
+  const admBroadcast = admOnlyRes.json() as { id: string; recipientCount: number };
+  assert.equal(admBroadcast.recipientCount, 1);
+
+  const empAfter3 = await apiRequest(context.app, employeeClient, 'GET', '/notifications');
+  assert.equal((empAfter3.json() as { items: unknown[] }).items.length, 2);
+  const adm2After3 = await apiRequest(context.app, admin2Client, 'GET', '/notifications');
+  assert.equal((adm2After3.json() as { items: unknown[] }).items.length, 2);
+  const senderAfter3 = await apiRequest(context.app, adminClient, 'GET', '/notifications');
+  assert.equal((senderAfter3.json() as { items: unknown[] }).items.length, 0);
+
+  // 4. History listing & search
+  const histRes = await apiRequest(context.app, adminClient, 'GET', '/notifications/broadcasts?q=صيانة');
+  assert.equal(histRes.statusCode, 200);
+  const histBody = histRes.json() as { items: Array<{ id: string }>; total: number };
+  assert.equal(histBody.total, 1);
+  assert.equal(histBody.items[0]?.id, allBroadcast.id);
+
+  // 5. Single delete cascades to recipients' bells
+  const delOneRes = await apiRequest(context.app, adminClient, 'DELETE', `/notifications/broadcasts/${allBroadcast.id}`);
+  assert.equal(delOneRes.statusCode, 200);
+
+  const empAfterDel = await apiRequest(context.app, employeeClient, 'GET', '/notifications');
+  assert.equal((empAfterDel.json() as { items: unknown[] }).items.length, 1);
+  const adm2AfterDel = await apiRequest(context.app, admin2Client, 'GET', '/notifications');
+  assert.equal((adm2AfterDel.json() as { items: unknown[] }).items.length, 1);
+
+  // 6. Bulk delete cascades remaining broadcasts
+  const batchRes = await apiRequest(context.app, adminClient, 'POST', '/notifications/broadcasts/batch-delete', {
+    payload: { ids: [empBroadcast.id, admBroadcast.id] },
+  });
+  assert.equal(batchRes.statusCode, 200);
+  assert.equal((batchRes.json() as { deletedCount: number }).deletedCount, 2);
+
+  const histEmpty = await apiRequest(context.app, adminClient, 'GET', '/notifications/broadcasts');
+  assert.equal((histEmpty.json() as { total: number }).total, 0);
+  const empFinal = await apiRequest(context.app, employeeClient, 'GET', '/notifications');
+  assert.equal((empFinal.json() as { items: unknown[] }).items.length, 0);
+  const adm2Final = await apiRequest(context.app, admin2Client, 'GET', '/notifications');
+  assert.equal((adm2Final.json() as { items: unknown[] }).items.length, 0);
+});

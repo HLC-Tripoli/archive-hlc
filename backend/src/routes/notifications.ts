@@ -3,13 +3,19 @@ import type { Pool } from 'pg';
 import { ApiError } from '../lib/errors.js';
 import { isUuid } from '../lib/validation.js';
 import type { AuthGuards } from '../plugins/auth.js';
+import { writeAudit } from '../services/audit.js';
 import {
   clearAllNotifications,
+  createBroadcast,
+  deleteBroadcast,
+  deleteBroadcastsBatch,
   deleteNotification,
   getUnreadCount,
+  listBroadcasts,
   listUserNotifications,
   markAllNotificationsRead,
   markNotificationRead,
+  type BroadcastAudience,
 } from '../services/notifications.js';
 
 export interface NotificationRoutesDeps {
@@ -123,6 +129,184 @@ export function registerNotificationRoutes(
       const user = request.authUser!;
       const deletedCount = await clearAllNotifications(pool, user.id);
       return { success: true, deletedCount, unreadCount: 0 };
+    },
+  );
+
+  // --- إدارة الإشعارات الجماعية (للمدير فقط) ---
+
+  app.get(
+    '/notifications/broadcasts',
+    {
+      preHandler: guards.requireAdmin,
+      schema: {
+        querystring: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            q: { type: 'string', maxLength: 200 },
+            page: { type: 'integer', minimum: 1, default: 1 },
+            pageSize: { type: 'integer', minimum: 1, maximum: 100, default: 10 },
+          },
+        },
+      },
+    },
+    async (request) => {
+      const query = request.query as { q?: string; page?: number; pageSize?: number };
+      return listBroadcasts(pool, {
+        q: query.q,
+        page: query.page,
+        pageSize: query.pageSize,
+      });
+    },
+  );
+
+  app.post(
+    '/notifications/broadcasts',
+    {
+      preHandler: guards.requireAdmin,
+      schema: {
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['title', 'body', 'audience'],
+          properties: {
+            title: { type: 'string', minLength: 1, maxLength: 255 },
+            body: { type: 'string', minLength: 1, maxLength: 4000 },
+            audience: { type: 'string', enum: ['all', 'employees', 'admins'] },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const user = request.authUser!;
+      const body = request.body as {
+        title: string;
+        body: string;
+        audience: BroadcastAudience;
+      };
+      const title = body.title.trim();
+      const messageBody = body.body.trim();
+      if (!title || !messageBody) {
+        throw ApiError.badRequest('missing_fields', 'عنوان الإشعار ونص الرسالة مطلوبان.');
+      }
+
+      const created = await createBroadcast(pool, {
+        title,
+        body: messageBody,
+        audience: body.audience,
+        actorUserId: user.id,
+      });
+
+      await writeAudit(
+        pool,
+        {
+          actorUserId: user.id,
+          actorUsername: user.username,
+          action: 'notification.broadcast_sent',
+          entityType: 'notification_broadcast',
+          entityId: created.id,
+          details: {
+            title: created.title,
+            audience: created.audience,
+            recipientCount: created.recipientCount,
+          },
+        },
+        {
+          ip: request.ip,
+          userAgent: (request.headers['user-agent'] ?? '') || null,
+        },
+      );
+
+      reply.code(201);
+      return created;
+    },
+  );
+
+  app.post(
+    '/notifications/broadcasts/batch-delete',
+    {
+      preHandler: guards.requireAdmin,
+      schema: {
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['ids'],
+          properties: {
+            ids: {
+              type: 'array',
+              minItems: 1,
+              maxItems: 200,
+              items: { type: 'string', format: 'uuid' },
+            },
+          },
+        },
+      },
+    },
+    async (request) => {
+      const user = request.authUser!;
+      const { ids } = request.body as { ids: string[] };
+      const uniqueIds = Array.from(new Set(ids));
+      const result = await deleteBroadcastsBatch(pool, uniqueIds);
+
+      if (result.deletedCount > 0) {
+        await writeAudit(
+          pool,
+          {
+            actorUserId: user.id,
+            actorUsername: user.username,
+            action: 'notification.broadcast_batch_deleted',
+            entityType: 'notification_broadcast',
+            details: {
+              deletedCount: result.deletedCount,
+              titles: result.titles.slice(0, 10),
+            },
+          },
+          {
+            ip: request.ip,
+            userAgent: (request.headers['user-agent'] ?? '') || null,
+          },
+        );
+      }
+
+      return { success: true, deletedCount: result.deletedCount };
+    },
+  );
+
+  app.delete(
+    '/notifications/broadcasts/:id',
+    { preHandler: guards.requireAdmin },
+    async (request) => {
+      const user = request.authUser!;
+      const { id } = request.params as { id: string };
+      if (!isUuid(id)) {
+        throw ApiError.badRequest('invalid_id', 'معرف الإشعار غير صحيح');
+      }
+
+      const result = await deleteBroadcast(pool, id);
+      if (!result.deleted) {
+        throw ApiError.notFound('الإشعار غير موجود');
+      }
+
+      await writeAudit(
+        pool,
+        {
+          actorUserId: user.id,
+          actorUsername: user.username,
+          action: 'notification.broadcast_deleted',
+          entityType: 'notification_broadcast',
+          entityId: id,
+          details: {
+            title: result.title,
+            recipientCount: result.recipientCount,
+          },
+        },
+        {
+          ip: request.ip,
+          userAgent: (request.headers['user-agent'] ?? '') || null,
+        },
+      );
+
+      return { success: true };
     },
   );
 }

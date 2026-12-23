@@ -73,6 +73,9 @@ const AUDIT_ACTION_KEYWORDS: Record<string, string> = {
   'ticket.created': 'فتح تذكرة دعم فني ticket created',
   'ticket.status_updated': 'تحديث حالة تذكرة الدعم ticket status',
   'ticket.message_added': 'إضافة رد تذكرة دعم ticket message',
+  'notification.broadcast_sent': 'إرسال إشعار جماعي broadcast notification sent',
+  'notification.broadcast_deleted': 'حذف إشعار جماعي broadcast notification deleted',
+  'notification.broadcast_batch_deleted': 'حذف جماعي للإشعارات broadcast batch delete',
 };
 
 function matchingAuditActions(search: string): string[] {

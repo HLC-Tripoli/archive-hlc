@@ -3846,6 +3846,7 @@ input.input-locked {
 #documentModal { z-index: 100; }
 #detailModal { z-index: 120; }
 #scanModal { z-index: 130; }
+#notificationViewModal { z-index: 140; }
 #previewModal { z-index: 145; }
 #confirmModal, #promptModal { z-index: 160; }
 
@@ -4146,4 +4147,60 @@ input.input-locked {
   padding: 8px 12px;
   border-radius: 8px;
   border: 1px dashed var(--border);
+}
+
+/* نظام الإشعارات الجماعية (لوحة الإعدادات + نافذة عرض الرسالة) */
+.broadcast-form {
+  max-width: 680px;
+}
+.broadcast-divider {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 22px 0 18px;
+}
+.broadcast-history-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.broadcast-history-header h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.broadcast-audience-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.notif-view-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  font-size: 12.5px;
+  color: var(--muted);
+  margin-bottom: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.notif-view-body {
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.7;
+  font-size: 14.5px;
+  color: var(--text);
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px 16px;
+  max-height: 55vh;
+  overflow-y: auto;
 }

@@ -130,6 +130,9 @@
     "ticket.created": "فتح تذكرة دعم فني",
     "ticket.status_updated": "تحديث حالة تذكرة دعم",
     "ticket.message_added": "رد على تذكرة دعم",
+    "notification.broadcast_sent": "إرسال إشعار جماعي",
+    "notification.broadcast_deleted": "حذف إشعار جماعي",
+    "notification.broadcast_batch_deleted": "حذف جماعي للإشعارات",
     "import.legacy": "ترحيل بيانات من المتصفح",
     "import.backup": "استيراد نسخة احتياطية"
   };
@@ -236,6 +239,10 @@
     },
     selectedDocIds: new Set(),
     selectedFileTypeExts: new Set(),
+    selectedBroadcastIds: new Set(),
+    broadcasts: [],
+    broadcastsFilter: { q: "", page: 1, pageSize: 10 },
+    broadcastsTotal: 0,
     scannedPages: [],
     activeTicketId: null,
     tickets: [],
@@ -4259,6 +4266,15 @@
     if (act === "ticket.message_added") {
       return "إضافة رد ومحادثة على تذكرة الدعم";
     }
+    if (act === "notification.broadcast_sent") {
+      return "إرسال إشعار جماعي: " + (d.title || "") + " (" + (d.recipientCount || 0) + " مستلم)";
+    }
+    if (act === "notification.broadcast_deleted") {
+      return "حذف إشعار جماعي: " + (d.title || "");
+    }
+    if (act === "notification.broadcast_batch_deleted") {
+      return "حذف جماعي لعدد " + (d.deletedCount || 0) + " إشعار";
+    }
 
     var fallback = getActionLabel(act);
     var extra = [];
@@ -4844,6 +4860,7 @@
     if (isAdmin()) {
       loadSystemSettings();
       loadSettingsFileTypes();
+      loadBroadcastHistory();
     }
   }
 
@@ -5356,11 +5373,52 @@
     switch (type) {
       case "ticket":
         return "🎫";
+      case "broadcast":
+        return "📢";
       case "document":
         return "📄";
       default:
         return "🔔";
     }
+  }
+
+  function getBroadcastAudienceLabel(audience) {
+    if (audience === "employees") return _t("broadcast_audience_employees");
+    if (audience === "admins") return _t("broadcast_audience_admins");
+    return _t("broadcast_audience_all");
+  }
+
+  function openNotificationViewModal(opts) {
+    var modal = el("notificationViewModal");
+    if (!modal) return;
+    var dropdown = el("notificationsDropdown");
+    var bellBtn = el("notificationsBellBtn");
+    if (dropdown && !dropdown.classList.contains("is-hidden")) {
+      dropdown.classList.add("is-hidden");
+      if (bellBtn) bellBtn.setAttribute("aria-expanded", "false");
+    }
+    var icon = getNotificationIcon(opts.type || "broadcast");
+    if (el("notifViewTitle")) {
+      el("notifViewTitle").textContent = icon + " " + (opts.title || _t("notifications_title"));
+    }
+    var metaParts = [];
+    if (opts.senderName) {
+      metaParts.push("<span>" + escapeHTML(_t("notif_sent_by", { name: opts.senderName })) + "</span>");
+    }
+    if (opts.audience) {
+      metaParts.push('<span class="broadcast-audience-badge">' + escapeHTML(getBroadcastAudienceLabel(opts.audience)) + "</span>");
+    }
+    if (opts.createdAt) {
+      metaParts.push("<span>" + escapeHTML(formatDateTime(opts.createdAt)) + "</span>");
+    }
+    if (el("notifViewMeta")) {
+      el("notifViewMeta").innerHTML = metaParts.join("");
+      el("notifViewMeta").hidden = metaParts.length === 0;
+    }
+    if (el("notifViewBody")) {
+      el("notifViewBody").textContent = opts.body || "";
+    }
+    showModal("notificationViewModal");
   }
 
   function sendBrowserNotification(title, body, link) {
@@ -5502,10 +5560,10 @@
         if (e.target.closest(".notification-delete-btn")) return;
         var id = itemEl.getAttribute("data-id");
         var link = itemEl.getAttribute("data-link");
+        var itemObj = state.notifications.find(function (n) { return n.id === id; });
         if (id) {
           try {
             await api.patch("/notifications/" + id + "/read");
-            var itemObj = state.notifications.find(function (n) { return n.id === id; });
             if (itemObj) itemObj.isRead = true;
             if (state.unreadNotificationsCount > 0) {
               state.unreadNotificationsCount--;
@@ -5528,6 +5586,15 @@
         }
         if (link) {
           handleNotificationNavigation(link);
+        } else if (itemObj) {
+          openNotificationViewModal({
+            type: itemObj.type,
+            title: itemObj.title,
+            body: itemObj.body,
+            senderName: itemObj.actorName || null,
+            audience: itemObj.metadata && itemObj.metadata.audience ? itemObj.metadata.audience : null,
+            createdAt: itemObj.createdAt
+          });
         }
       });
     });
@@ -5586,6 +5653,251 @@
     }
   }
 
+  function updateBroadcastsBatchBar() {
+    var bar = el("broadcastsBatchBar");
+    var countEl = el("broadcastsSelectedCount");
+    var size = state.selectedBroadcastIds.size;
+    if (countEl) countEl.textContent = String(size);
+    if (bar) bar.hidden = size === 0;
+  }
+
+  function renderBroadcastHistory() {
+    var container = el("broadcastsTable");
+    var pager = el("broadcastsPager");
+    if (!container) return;
+
+    var items = state.broadcasts || [];
+    if (!items.length) {
+      container.innerHTML = '<div class="empty">' + escapeHTML(_t("broadcast_empty")) + "</div>";
+      if (pager) pager.innerHTML = "";
+      updateBroadcastsBatchBar();
+      return;
+    }
+
+    var allChecked = items.every(function (item) {
+      return state.selectedBroadcastIds.has(item.id);
+    });
+
+    var rowsHtml = items
+      .map(function (item) {
+        var checked = state.selectedBroadcastIds.has(item.id) ? " checked" : "";
+        return (
+          "<tr>" +
+          '<td class="col-select"><input type="checkbox" class="broadcast-select-checkbox" data-id="' + escapeHTML(item.id) + '" aria-label="select"' + checked + " /></td>" +
+          "<td><strong>" + escapeHTML(item.title) + "</strong></td>" +
+          '<td><span class="broadcast-audience-badge">' + escapeHTML(getBroadcastAudienceLabel(item.audience)) + "</span></td>" +
+          "<td>" + escapeHTML(String(item.recipientCount || 0)) + "</td>" +
+          "<td>" + escapeHTML(item.sentByName || "—") + "</td>" +
+          "<td>" + escapeHTML(formatDateTime(item.createdAt)) + "</td>" +
+          '<td><div class="action-buttons">' +
+          '<button type="button" class="small-button" data-broadcast-action="view" data-id="' + escapeHTML(item.id) + '">' + escapeHTML(_t("view")) + "</button>" +
+          '<button type="button" class="small-button delete-button" data-broadcast-action="delete" data-id="' + escapeHTML(item.id) + '">' + escapeHTML(_t("delete")) + "</button>" +
+          "</div></td>" +
+          "</tr>"
+        );
+      })
+      .join("");
+
+    container.innerHTML =
+      '<div class="table-wrap"><table><thead><tr>' +
+      '<th class="col-select"><input type="checkbox" id="selectAllBroadcasts" class="table-select-all" aria-label="select all"' + (allChecked ? " checked" : "") + " /></th>" +
+      "<th>" + escapeHTML(_t("broadcast_col_title")) + "</th>" +
+      "<th>" + escapeHTML(_t("broadcast_col_audience")) + "</th>" +
+      "<th>" + escapeHTML(_t("broadcast_col_recipients")) + "</th>" +
+      "<th>" + escapeHTML(_t("broadcast_col_sender")) + "</th>" +
+      "<th>" + escapeHTML(_t("broadcast_col_date")) + "</th>" +
+      "<th>" + escapeHTML(_t("col_actions")) + "</th>" +
+      "</tr></thead><tbody>" +
+      rowsHtml +
+      "</tbody></table></div>";
+
+    if (pager) {
+      var f = state.broadcastsFilter;
+      var totalPages = Math.max(1, Math.ceil((state.broadcastsTotal || 0) / f.pageSize));
+      pager.innerHTML =
+        '<button type="button" class="small-button" data-broadcast-pager="prev"' + (f.page <= 1 ? " disabled" : "") + ">" + escapeHTML(_t("pager_prev")) + "</button>" +
+        '<span class="pager-info">' + escapeHTML(_t("pager_info", { page: f.page, totalPages: totalPages, total: state.broadcastsTotal || 0 })) + "</span>" +
+        '<button type="button" class="small-button" data-broadcast-pager="next"' + (f.page >= totalPages ? " disabled" : "") + ">" + escapeHTML(_t("pager_next")) + "</button>";
+    }
+
+    updateBroadcastsBatchBar();
+  }
+
+  async function loadBroadcastHistory() {
+    if (!isAdmin() || !el("broadcastsTable")) return;
+    try {
+      var f = state.broadcastsFilter;
+      var res = await api.get("/notifications/broadcasts", {
+        q: f.q || undefined,
+        page: f.page,
+        pageSize: f.pageSize
+      });
+      state.broadcasts = Array.isArray(res.items) ? res.items : [];
+      state.broadcastsTotal = typeof res.total === "number" ? res.total : 0;
+      renderBroadcastHistory();
+    } catch (err) {
+      renderEmpty(el("broadcastsTable"), errorMessage(err));
+    }
+  }
+
+  async function submitBroadcastForm(event) {
+    event.preventDefault();
+    if (!isAdmin()) return;
+    showFormError("broadcastFormError", "");
+    var audience = el("broadcastAudience").value;
+    var title = el("broadcastTitle").value.trim();
+    var body = el("broadcastBody").value.trim();
+    if (!title || !body) {
+      showFormError("broadcastFormError", "عنوان الإشعار ونص الرسالة مطلوبان.");
+      return;
+    }
+    var btn = el("sendBroadcastBtn");
+    if (btn) btn.disabled = true;
+    try {
+      var created = await api.post("/notifications/broadcasts", {
+        audience: audience,
+        title: title,
+        body: body
+      });
+      el("broadcastTitle").value = "";
+      el("broadcastBody").value = "";
+      if (created.recipientCount > 0) {
+        toast(_t("broadcast_sent_toast", { count: created.recipientCount }));
+      } else {
+        toast(_t("broadcast_sent_zero_toast"));
+      }
+      state.broadcastsFilter.page = 1;
+      await loadBroadcastHistory();
+    } catch (err) {
+      showFormError("broadcastFormError", errorMessage(err));
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function initBroadcastAdminPanel() {
+    var form = el("broadcastForm");
+    if (form) form.addEventListener("submit", submitBroadcastForm);
+
+    var refreshBtn = el("broadcastHistoryRefreshBtn");
+    if (refreshBtn) {
+      refreshBtn.addEventListener("click", function () {
+        loadBroadcastHistory();
+      });
+    }
+
+    var searchInput = el("broadcastHistorySearch");
+    if (searchInput) {
+      var bTimer = null;
+      searchInput.addEventListener("input", function () {
+        clearTimeout(bTimer);
+        bTimer = setTimeout(function () {
+          state.broadcastsFilter.q = searchInput.value.trim();
+          state.broadcastsFilter.page = 1;
+          loadBroadcastHistory();
+        }, 250);
+      });
+    }
+
+    var table = el("broadcastsTable");
+    if (table) {
+      table.addEventListener("change", function (event) {
+        if (event.target.id === "selectAllBroadcasts") {
+          var checked = event.target.checked;
+          (state.broadcasts || []).forEach(function (item) {
+            if (checked) state.selectedBroadcastIds.add(item.id);
+            else state.selectedBroadcastIds.delete(item.id);
+          });
+          renderBroadcastHistory();
+          return;
+        }
+        if (event.target.classList.contains("broadcast-select-checkbox")) {
+          var id = event.target.dataset.id;
+          if (!id) return;
+          if (event.target.checked) state.selectedBroadcastIds.add(id);
+          else state.selectedBroadcastIds.delete(id);
+          updateBroadcastsBatchBar();
+        }
+      });
+
+      table.addEventListener("click", async function (event) {
+        var btn = event.target.closest("[data-broadcast-action]");
+        if (!btn) return;
+        var action = btn.dataset.broadcastAction;
+        var id = btn.dataset.id;
+        var item = (state.broadcasts || []).find(function (b) { return b.id === id; });
+        if (action === "view" && item) {
+          openNotificationViewModal({
+            type: "broadcast",
+            title: item.title,
+            body: item.body,
+            senderName: item.sentByName || null,
+            audience: item.audience,
+            createdAt: item.createdAt
+          });
+        }
+        if (action === "delete" && id) {
+          var ok = await confirmDialog(_t("broadcast_confirm_delete"), _t("delete"));
+          if (!ok) return;
+          try {
+            await api.del("/notifications/broadcasts/" + id);
+            state.selectedBroadcastIds.delete(id);
+            toast(_t("broadcast_deleted_toast"));
+            await loadBroadcastHistory();
+            await fetchNotifications();
+          } catch (err) {
+            toast(errorMessage(err), "error");
+          }
+        }
+      });
+    }
+
+    var pager = el("broadcastsPager");
+    if (pager) {
+      pager.addEventListener("click", function (event) {
+        var btn = event.target.closest("[data-broadcast-pager]");
+        if (!btn || btn.disabled) return;
+        if (btn.dataset.broadcastPager === "prev" && state.broadcastsFilter.page > 1) {
+          state.broadcastsFilter.page -= 1;
+          loadBroadcastHistory();
+        } else if (btn.dataset.broadcastPager === "next") {
+          state.broadcastsFilter.page += 1;
+          loadBroadcastHistory();
+        }
+      });
+    }
+
+    var clearBtn = el("broadcastBatchClearBtn");
+    if (clearBtn) {
+      clearBtn.addEventListener("click", function () {
+        state.selectedBroadcastIds.clear();
+        renderBroadcastHistory();
+      });
+    }
+
+    var batchDelBtn = el("broadcastBatchDeleteBtn");
+    if (batchDelBtn) {
+      batchDelBtn.addEventListener("click", async function () {
+        var ids = Array.from(state.selectedBroadcastIds);
+        if (!ids.length) return;
+        var ok = await confirmDialog(
+          _t("broadcast_confirm_batch_delete", { count: ids.length }),
+          _t("broadcast_delete_selected")
+        );
+        if (!ok) return;
+        try {
+          var res = await api.post("/notifications/broadcasts/batch-delete", { ids: ids });
+          state.selectedBroadcastIds.clear();
+          toast(_t("broadcast_batch_deleted_toast", { count: res.deletedCount || ids.length }));
+          await loadBroadcastHistory();
+          await fetchNotifications();
+        } catch (err) {
+          toast(errorMessage(err), "error");
+        }
+      });
+    }
+  }
+
   function initNotificationSystem() {
     var bellBtn = el("notificationsBellBtn");
     var dropdown = el("notificationsDropdown");
@@ -5593,6 +5905,24 @@
     var clearAllBtn = el("clearAllNotificationsBtn");
     var enableBrowserBtn = el("enableBrowserNotifBtn");
     var browserBanner = el("browserNotifBanner");
+
+    if (el("closeNotificationViewModal")) {
+      el("closeNotificationViewModal").addEventListener("click", function () {
+        hideModal("notificationViewModal");
+      });
+    }
+    if (el("closeNotificationViewModalBtn")) {
+      el("closeNotificationViewModalBtn").addEventListener("click", function () {
+        hideModal("notificationViewModal");
+      });
+    }
+    if (el("notificationViewModal")) {
+      el("notificationViewModal").addEventListener("click", function (event) {
+        if (event.target === el("notificationViewModal")) {
+          hideModal("notificationViewModal");
+        }
+      });
+    }
 
     if (bellBtn && dropdown) {
       bellBtn.addEventListener("click", function (e) {
@@ -6241,6 +6571,7 @@
       "promptModal",
       "previewModal",
       "scanModal",
+      "notificationViewModal",
       "detailModal",
       "shareModal",
       "editAttachmentModal",
@@ -6700,6 +7031,8 @@
     if (saveUploadBtn) {
       saveUploadBtn.addEventListener("click", saveSystemSettings);
     }
+
+    initBroadcastAdminPanel();
 
     var openTicketBtn = el("openCreateTicketBtn");
     if (openTicketBtn) {

@@ -655,6 +655,77 @@
             </div>
           </div>
 
+          <!-- إرسال الإشعارات وسجل الإشعارات المرسلة (للمدير فقط) -->
+          <div class="panel admin-only is-hidden" id="adminNotificationsPanel">
+            <div class="panel-heading">
+              <div>
+                <h2 data-i18n="broadcast_panel_title">إرسال الإشعارات وسجل الرسائل</h2>
+                <p data-i18n="broadcast_panel_desc">إرسال إشعار مباشر للموظفين أو المديرين أو الجميع، مع حفظ سجل الإشعارات وإمكانية الحذف الفردي أو الجماعي.</p>
+              </div>
+            </div>
+
+            <form id="broadcastForm" class="stacked-form broadcast-form">
+              <div id="broadcastFormError" class="alert alert-error" hidden></div>
+              <label for="broadcastAudience" data-i18n="broadcast_audience_label">الفئة المستهدفة *</label>
+              <select id="broadcastAudience" required>
+                <option value="all" data-i18n="broadcast_audience_all">الكل (الموظفون والمديرون)</option>
+                <option value="employees" data-i18n="broadcast_audience_employees">الموظفون فقط</option>
+                <option value="admins" data-i18n="broadcast_audience_admins">المديرون فقط</option>
+              </select>
+              <label for="broadcastTitle" data-i18n="broadcast_title_label">عنوان الإشعار *</label>
+              <input
+                id="broadcastTitle"
+                type="text"
+                maxlength="255"
+                required
+                data-i18n-placeholder="broadcast_title_placeholder"
+                placeholder="مثال: صيانة مجدولة للمنظومة"
+              />
+              <label for="broadcastBody" data-i18n="broadcast_body_label">نص الرسالة *</label>
+              <textarea
+                id="broadcastBody"
+                rows="3"
+                maxlength="4000"
+                required
+                data-i18n-placeholder="broadcast_body_placeholder"
+                placeholder="اكتب نص الإشعار الذي سيظهر للمستلمين..."
+              ></textarea>
+              <div class="form-actions">
+                <button class="button" type="submit" id="sendBroadcastBtn" data-i18n="broadcast_send_btn">إرسال الإشعار</button>
+              </div>
+            </form>
+
+            <hr class="broadcast-divider" />
+
+            <div class="broadcast-history-header">
+              <h3 data-i18n="broadcast_history_title">سجل الإشعارات المرسلة</h3>
+              <button type="button" class="button secondary-button small-button" id="broadcastHistoryRefreshBtn" data-i18n="refresh">تحديث</button>
+            </div>
+
+            <div class="table-toolbar">
+              <input
+                type="search"
+                id="broadcastHistorySearch"
+                data-i18n-placeholder="broadcast_search_placeholder"
+                placeholder="ابحث في عنوان الإشعار أو نصه أو اسم المرسل..."
+              />
+            </div>
+
+            <div id="broadcastsBatchBar" class="inline-batch-bar" hidden>
+              <span class="inline-batch-count">
+                <strong id="broadcastsSelectedCount">0</strong>
+                <span data-i18n="broadcast_selected_label">إشعار محدد</span>
+              </span>
+              <div class="inline-batch-actions">
+                <button type="button" class="small-button delete-button" id="broadcastBatchDeleteBtn" data-i18n="broadcast_delete_selected">حذف المحدد</button>
+                <button type="button" class="small-button" id="broadcastBatchClearBtn" data-i18n="batch_cancel">إلغاء التحديد</button>
+              </div>
+            </div>
+
+            <div id="broadcastsTable"></div>
+            <div class="pager" id="broadcastsPager"></div>
+          </div>
+
           <!-- إدارة أنواع وصيغ الملفات (للمدير فقط) -->
           <div class="panel admin-only is-hidden" id="fileTypesPanel">
             <div class="panel-heading">
@@ -1553,6 +1624,21 @@
       </div>
     </div>
 
+    <!-- نافذة عرض تفاصيل الإشعار -->
+    <div class="modal" id="notificationViewModal" role="dialog" aria-modal="true" aria-labelledby="notifViewTitle">
+      <div class="modal-box modal-box-small">
+        <div class="modal-header">
+          <h2 id="notifViewTitle">📢 الإشعار</h2>
+          <button type="button" class="close-button" id="closeNotificationViewModal" aria-label="إغلاق" data-i18n-aria="close">✕</button>
+        </div>
+        <div class="notif-view-meta" id="notifViewMeta"></div>
+        <div class="notif-view-body" id="notifViewBody"></div>
+        <div class="form-actions">
+          <button type="button" class="button secondary-button" id="closeNotificationViewModalBtn" data-i18n="close">إغلاق</button>
+        </div>
+      </div>
+    </div>
+
     <!-- نافذة الماسح الضوئي (Windows WIA Local Bridge) -->
     <div class="modal" id="scanModal" role="dialog" aria-modal="true" aria-labelledby="scanModalTitle">
       <div class="modal-box">
@@ -1627,8 +1713,8 @@
     </div>
 
     <script src="./js/theme.js"></script>
-    <script src="./js/api.js?v=1.0.73h"></script>
-    <script src="./js/i18n.js?v=1.0.73h"></script>
-    <script src="./js/script.js?v=1.0.73h"></script>
+    <script src="./js/api.js?v=1.0.73i"></script>
+    <script src="./js/i18n.js?v=1.0.73i"></script>
+    <script src="./js/script.js?v=1.0.73i"></script>
   </body>
 </html>
