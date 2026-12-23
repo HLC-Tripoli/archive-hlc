@@ -1811,7 +1811,9 @@
 
     var dateText = _t("doc_date_label");
     var titleText = _t("doc_title_label");
-    if (isInternal) {
+    if (isOther || isOtherAttachments) {
+      titleText = _t("doc_title_other_label");
+    } else if (isInternal) {
       dateText = _t("doc_date_internal_label");
       titleText = _t("doc_title_internal_label");
     } else if (isMinutes) {
@@ -3217,7 +3219,9 @@
           doc.type === "report";
         var subjectFieldLabel = _t("field_subject");
         var dateFieldLabel = _t("field_date");
-        if (doc.type === "internal") {
+        if (doc.type === "other" || doc.type === "other_attachments") {
+          subjectFieldLabel = _t("doc_title_other_label").replace(/\s*\*$/, "");
+        } else if (doc.type === "internal") {
           subjectFieldLabel = _t("doc_title_internal_label").replace(/\s*\*$/, "");
           dateFieldLabel = _t("doc_date_internal_label").replace(/\s*\*$/, "");
         } else if (doc.type === "minutes") {
