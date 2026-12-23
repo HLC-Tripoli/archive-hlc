@@ -5,6 +5,9 @@
 
 ALTER TYPE document_type ADD VALUE IF NOT EXISTS 'internal';
 
+ALTER TABLE departments
+  ALTER COLUMN permissions SET DEFAULT '{incoming,outgoing,other,internal,proposal,minutes,report}';
+
 UPDATE departments
    SET permissions = array_append(permissions, 'internal')
  WHERE NOT ('internal' = ANY(permissions));
