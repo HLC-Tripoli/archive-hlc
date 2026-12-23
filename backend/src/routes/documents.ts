@@ -436,6 +436,7 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
       }
       const isOtherGroup =
         targetType === 'other' ||
+        targetType === 'internal' ||
         targetType === 'minutes' ||
         targetType === 'proposal' ||
         targetType === 'report' ||
@@ -692,6 +693,7 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
       const sequenceNumber = normalizeSequenceNumber(body.sequenceNumber);
       const isOtherGroup =
         body.type === 'other' ||
+        body.type === 'internal' ||
         body.type === 'minutes' ||
         body.type === 'proposal' ||
         body.type === 'report' ||
@@ -872,6 +874,7 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
       assertDepartmentPermission(request.authUser!, docTypeToDeptPerm(targetType));
       const isOtherGroup =
         targetType === 'other' ||
+        targetType === 'internal' ||
         targetType === 'minutes' ||
         targetType === 'proposal' ||
         targetType === 'report' ||

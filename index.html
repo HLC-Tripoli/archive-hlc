@@ -39,7 +39,7 @@
           📤 <span data-i18n="nav_outgoing">المراسلات الصادرة</span>
         </button>
         <button class="menu dept-perm-any-other" data-page="other" type="button">
-          📁 <span data-i18n="nav_other">مراسلات أخرى</span>
+          📁 <span data-i18n="nav_other">مستندات أخرى</span>
         </button>
         <button class="menu" data-page="archive" type="button">
           🗄️ <span data-i18n="nav_archive">الأرشيف الإلكتروني</span>
@@ -188,9 +188,9 @@
               <small data-i18n="stat_outgoing_sub">معاملات صادرة مسجلة</small>
             </div>
             <div class="stat-card clickable dept-perm-any-other" id="otherStatCard" data-page="other" role="button" tabindex="0">
-              <div class="stat-top"><span data-i18n="nav_other">مراسلات أخرى</span><span>📁</span></div>
+              <div class="stat-top"><span data-i18n="nav_other">مستندات أخرى</span><span>📁</span></div>
               <h2 id="otherCount">0</h2>
-              <small data-i18n="stat_other_sub">محاضر وتقارير ومراسلات مسجلة</small>
+              <small data-i18n="stat_other_sub">مراسلات داخلية ومحاضر وتقارير ومستندات مسجلة</small>
             </div>
             <div class="stat-card clickable" id="archiveStatCard" data-page="archive" role="button" tabindex="0">
               <div class="stat-top"><span data-i18n="stat_total">الأرشيف</span><span>🗄️</span></div>
@@ -295,13 +295,18 @@
           </div>
         </section>
 
-        <!-- مراسلات أخرى -->
+        <!-- مستندات أخرى -->
         <section id="other" class="page">
           <div class="stats stats-other">
             <div class="stat-card clickable dept-perm-other" data-quick-add="other" data-requires-department role="button" tabindex="0">
-              <div class="stat-top"><span data-i18n="type_other">مراسلات أخرى</span><span>📁</span></div>
+              <div class="stat-top"><span data-i18n="type_other">مستندات أخرى</span><span>📁</span></div>
               <h2 id="otherOnlyCount">0</h2>
-              <small data-i18n="quick_add_other">+ إضافة مراسلة أخرى</small>
+              <small data-i18n="quick_add_other">+ إضافة مستند آخر</small>
+            </div>
+            <div class="stat-card clickable dept-perm-internal" data-quick-add="internal" data-requires-department role="button" tabindex="0">
+              <div class="stat-top"><span data-i18n="type_internal">مراسلات داخلية</span><span>📨</span></div>
+              <h2 id="internalCount">0</h2>
+              <small data-i18n="quick_add_internal">+ إضافة مراسلة داخلية</small>
             </div>
             <div class="stat-card clickable dept-perm-minutes" data-quick-add="minutes" data-requires-department role="button" tabindex="0">
               <div class="stat-top"><span data-i18n="type_minutes">محاضر اجتماعات</span><span>📝</span></div>
@@ -322,11 +327,11 @@
           <div class="panel">
             <div class="panel-heading">
               <div>
-                <h2 data-i18n="other_title">مراسلات أخرى</h2>
-                <p data-i18n="other_desc">تسجيل ومتابعة المراسلات والوثائق الأخرى ومحاضر الاجتماعات والتقارير.</p>
+                <h2 data-i18n="other_title">مستندات أخرى</h2>
+                <p data-i18n="other_desc">تسجيل ومتابعة المستندات الأخرى والمراسلات الداخلية ومحاضر الاجتماعات والمقترحات والتقارير.</p>
               </div>
               <button class="button" id="addOtherButton" data-requires-department type="button" data-i18n="add_other">
-                + إضافة مراسلة أخرى
+                + إضافة مستند آخر
               </button>
             </div>
             <div class="filters">
@@ -338,8 +343,9 @@
                 type="search"
               />
               <select id="otherTypeFilter">
-                <option value="" data-i18n="all_other_types">جميع الأنواع في مراسلات أخرى</option>
-                <option value="other" class="dept-perm-other" data-i18n="type_other">مراسلات أخرى</option>
+                <option value="" data-i18n="all_other_types">جميع الأنواع في مستندات أخرى</option>
+                <option value="other" class="dept-perm-other" data-i18n="type_other">مستندات أخرى</option>
+                <option value="internal" class="dept-perm-internal" data-i18n="type_internal">مراسلات داخلية</option>
                 <option value="minutes" class="dept-perm-minutes" data-i18n="type_minutes">محاضر اجتماعات</option>
                 <option value="proposal" class="dept-perm-proposal" data-i18n="type_proposal">مقترحات</option>
                 <option value="report" class="dept-perm-report" data-i18n="type_report">تقارير</option>
@@ -386,7 +392,8 @@
                 <option value="" data-i18n="all_types">جميع الأنواع</option>
                 <option value="incoming" class="dept-perm-incoming" data-i18n="type_incoming">وارد</option>
                 <option value="outgoing" class="dept-perm-outgoing" data-i18n="type_outgoing">صادر</option>
-                <option value="other" class="dept-perm-other" data-i18n="type_other">مراسلات أخرى</option>
+                <option value="other" class="dept-perm-other" data-i18n="type_other">مستندات أخرى</option>
+                <option value="internal" class="dept-perm-internal" data-i18n="type_internal">مراسلات داخلية</option>
                 <option value="minutes" class="dept-perm-minutes" data-i18n="type_minutes">محاضر اجتماعات</option>
                 <option value="proposal" class="dept-perm-proposal" data-i18n="type_proposal">مقترحات</option>
                 <option value="report" class="dept-perm-report" data-i18n="type_report">تقارير</option>
@@ -829,7 +836,8 @@
             <select id="documentType" required>
               <option value="incoming" data-i18n="type_incoming">وارد</option>
               <option value="outgoing" data-i18n="type_outgoing">صادر</option>
-              <option value="other" data-i18n="type_other">مراسلات أخرى</option>
+              <option value="other" data-i18n="type_other">مستندات أخرى</option>
+              <option value="internal" data-i18n="type_internal">مراسلات داخلية</option>
               <option value="minutes" data-i18n="type_minutes">محاضر اجتماعات</option>
               <option value="proposal" data-i18n="type_proposal">مقترحات</option>
               <option value="report" data-i18n="type_report">تقارير</option>
@@ -1121,9 +1129,16 @@
                 </span>
               </label>
               <label class="permission-toggle-item">
-                <span data-i18n="dept_perm_other">رسائل أخرى</span>
+                <span data-i18n="dept_perm_other">مستندات أخرى</span>
                 <span class="toggle-switch">
                   <input type="checkbox" data-dept-modal-perm="other" />
+                  <span class="toggle-slider"></span>
+                </span>
+              </label>
+              <label class="permission-toggle-item">
+                <span data-i18n="dept_perm_internal">مراسلات داخلية</span>
+                <span class="toggle-switch">
+                  <input type="checkbox" data-dept-modal-perm="internal" />
                   <span class="toggle-slider"></span>
                 </span>
               </label>
@@ -1612,8 +1627,8 @@
     </div>
 
     <script src="./js/theme.js"></script>
-    <script src="./js/api.js?v=1.0.73e"></script>
-    <script src="./js/i18n.js?v=1.0.73e"></script>
-    <script src="./js/script.js?v=1.0.73e"></script>
+    <script src="./js/api.js?v=1.0.73f"></script>
+    <script src="./js/i18n.js?v=1.0.73f"></script>
+    <script src="./js/script.js?v=1.0.73f"></script>
   </body>
 </html>

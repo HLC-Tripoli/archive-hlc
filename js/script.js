@@ -23,8 +23,8 @@
     dashboard: "الصفحة الرئيسية",
     incoming: "المراسلات الواردة",
     outgoing: "المراسلات الصادرة",
-    other: "مراسلات أخرى",
-    other_attachments: "مراسلات أخرى",
+    other: "مستندات أخرى",
+    other_attachments: "مستندات أخرى",
     archive: "الأرشيف الإلكتروني",
     departments: "الإدارات والأقسام",
     reports: "التقارير والإحصائيات",
@@ -48,6 +48,7 @@
     if (type === "incoming") return _t("type_incoming");
     if (type === "outgoing") return _t("type_outgoing");
     if (type === "other") return _t("type_other");
+    if (type === "internal") return _t("type_internal");
     if (type === "other_attachments") return _t("type_other_attachments");
     if (type === "minutes") return _t("type_minutes");
     if (type === "proposal") return _t("type_proposal");
@@ -280,6 +281,7 @@
   function hasAnyOtherPermission() {
     return (
       hasDepartmentPermission("other") ||
+      hasDepartmentPermission("internal") ||
       hasDepartmentPermission("minutes") ||
       hasDepartmentPermission("proposal") ||
       hasDepartmentPermission("report")
@@ -523,12 +525,47 @@
     return value.length > max ? value.slice(0, max) + "…" : value;
   }
 
+  var modalSnapshots = {};
+
+  function serializeModalFormState(id) {
+    var modal = el(id);
+    if (!modal) return "";
+    var parts = [];
+    modal.querySelectorAll("input, textarea, select").forEach(function (field) {
+      if (field.type === "file") {
+        parts.push((field.id || field.name || "file") + ":files=" + (field.files ? field.files.length : 0));
+      } else if (field.type === "checkbox" || field.type === "radio") {
+        parts.push((field.id || field.name || field.dataset.deptModalPerm || "chk") + ":" + (field.checked ? "1" : "0"));
+      } else {
+        parts.push((field.id || field.name || "inp") + ":" + String(field.value || ""));
+      }
+    });
+    return parts.join("|");
+  }
+
+  function isModalDirty(id) {
+    if (id === "documentModal" && Array.isArray(state.pendingFiles) && state.pendingFiles.length > 0) {
+      return true;
+    }
+    if (id === "scanModal" && Array.isArray(state.scannedPages) && state.scannedPages.length > 0) {
+      return true;
+    }
+    if (!Object.prototype.hasOwnProperty.call(modalSnapshots, id)) return false;
+    return serializeModalFormState(id) !== modalSnapshots[id];
+  }
+
   function showModal(id) {
-    el(id).classList.add("show");
+    var modal = el(id);
+    if (!modal) return;
+    modal.classList.add("show");
+    modalSnapshots[id] = serializeModalFormState(id);
   }
 
   function hideModal(id) {
-    el(id).classList.remove("show");
+    var modal = el(id);
+    if (!modal) return;
+    modal.classList.remove("show");
+    delete modalSnapshots[id];
   }
 
   function hideReferenceSuggestions() {
@@ -553,7 +590,7 @@
   async function lookupReferenceHints(rawValue) {
     var val = String(rawValue || "").trim();
     var docType = el("documentType") ? el("documentType").value : state.documentType;
-    var isOtherGroup = docType === "other" || docType === "other_attachments" || docType === "minutes" || docType === "proposal" || docType === "report";
+    var isOtherGroup = docType === "other" || docType === "internal" || docType === "other_attachments" || docType === "minutes" || docType === "proposal" || docType === "report";
     if (!val || isOtherGroup) {
       hideReferenceSuggestions();
       hideReferenceWarning();
@@ -755,7 +792,7 @@
     document.querySelectorAll(".admin-only").forEach(function (node) {
       node.classList.toggle("is-hidden", !admin);
     });
-    var deptPerms = ["incoming", "outgoing", "other", "minutes", "proposal", "report"];
+    var deptPerms = ["incoming", "outgoing", "other", "internal", "minutes", "proposal", "report"];
     deptPerms.forEach(function (perm) {
       var allowed = hasDepartmentPermission(perm);
       document.querySelectorAll(".dept-perm-" + perm).forEach(function (node) {
@@ -1464,7 +1501,7 @@
       if (view && view.type) {
         otherQuery.type = view.type;
       } else {
-        var allowedOtherTypes = ["other", "minutes", "proposal", "report"].filter(function (t) {
+        var allowedOtherTypes = ["other", "internal", "minutes", "proposal", "report"].filter(function (t) {
           return hasDepartmentPermission(t);
         });
         if (hasDepartmentPermission("other")) {
@@ -1552,6 +1589,7 @@
       el("outgoingCount").textContent = stats.outgoing;
       if (el("otherCount")) el("otherCount").textContent = stats.other || 0;
       if (el("otherOnlyCount")) el("otherOnlyCount").textContent = stats.otherOnly || 0;
+      if (el("internalCount")) el("internalCount").textContent = stats.internal || 0;
       if (el("minutesCount")) el("minutesCount").textContent = stats.minutes || 0;
       if (el("proposalCount")) el("proposalCount").textContent = stats.proposal || 0;
       if (el("reportCount")) el("reportCount").textContent = stats.report || 0;
@@ -1563,6 +1601,7 @@
         el("outgoingCount").textContent = "0";
         if (el("otherCount")) el("otherCount").textContent = "0";
         if (el("otherOnlyCount")) el("otherOnlyCount").textContent = "0";
+        if (el("internalCount")) el("internalCount").textContent = "0";
         if (el("minutesCount")) el("minutesCount").textContent = "0";
         if (el("proposalCount")) el("proposalCount").textContent = "0";
         if (el("reportCount")) el("reportCount").textContent = "0";
@@ -1701,7 +1740,7 @@
     if (!select) return;
     select.innerHTML = "";
     if (allowOtherSelector) {
-      var otherGroupTypes = ["other", "minutes", "proposal", "report"];
+      var otherGroupTypes = ["other", "internal", "minutes", "proposal", "report"];
       var opts = otherGroupTypes
         .filter(function (t) { return hasDepartmentPermission(t) || t === type; })
         .map(function (t) {
@@ -1725,11 +1764,12 @@
     var isOutgoing = type === "outgoing";
     var isIncoming = type === "incoming";
     var isOther = type === "other";
+    var isInternal = type === "internal";
     var isOtherAttachments = type === "other_attachments";
     var isMinutes = type === "minutes";
     var isProposal = type === "proposal";
     var isReport = type === "report";
-    var isOtherGroup = isOther || isOtherAttachments || isMinutes || isProposal || isReport;
+    var isOtherGroup = isOther || isInternal || isOtherAttachments || isMinutes || isProposal || isReport;
     var admin = isAdmin();
 
     if (isEdit) {
@@ -1740,6 +1780,8 @@
       el("formTitle").textContent = _t("create_incoming_title");
     } else if (isOtherAttachments) {
       el("formTitle").textContent = _t("create_other_attachments_title");
+    } else if (isInternal) {
+      el("formTitle").textContent = _t("create_internal_title");
     } else if (isMinutes) {
       el("formTitle").textContent = _t("create_minutes_title");
     } else if (isProposal) {
@@ -1750,7 +1792,7 @@
       el("formTitle").textContent = _t("create_other_title");
     }
 
-    // إخفاء حقول المراسلات الرسمية عند اختيار أي نوع من "مراسلات أخرى" والاقتصار على الحقول الـ 4
+    // إخفاء حقول المراسلات الرسمية عند اختيار أي نوع من "مستندات أخرى" والاقتصار على الحقول الـ 4
     if (el("referenceFieldGroup")) el("referenceFieldGroup").hidden = isOtherGroup;
     if (el("sequenceNumberFieldGroup")) el("sequenceNumberFieldGroup").hidden = isOtherGroup;
     if (el("senderFieldGroup")) el("senderFieldGroup").hidden = isOtherGroup;
@@ -1769,7 +1811,10 @@
 
     var dateText = _t("doc_date_label");
     var titleText = _t("doc_title_label");
-    if (isMinutes) {
+    if (isInternal) {
+      dateText = _t("doc_date_internal_label");
+      titleText = _t("doc_title_internal_label");
+    } else if (isMinutes) {
       dateText = _t("doc_date_minutes_label");
       titleText = _t("doc_title_minutes_label");
     } else if (isProposal) {
@@ -1807,7 +1852,7 @@
       setFieldLabel(attachmentsHeading, admin ? _t("doc_attachments_label_optional") : _t("doc_attachments_label"));
     }
 
-    // الملاحظات إلزامية لـ "مراسلات أخرى" للمستخدم العادي فقط؛ المدير بلا قيود
+    // الملاحظات إلزامية لـ "مستندات أخرى" للمستخدم العادي فقط؛ المدير بلا قيود
     if (isOtherGroup && !admin) {
       setFieldLabel(notesLabel, _t("doc_notes_label_required"));
       el("notes").setAttribute("required", "required");
@@ -2501,6 +2546,7 @@
     var admin = isAdmin();
     var isOtherGroup =
       docType === "other" ||
+      docType === "internal" ||
       docType === "other_attachments" ||
       docType === "minutes" ||
       docType === "proposal" ||
@@ -3165,12 +3211,16 @@
       } else {
         var isOtherSimple =
           doc.type === "other" ||
+          doc.type === "internal" ||
           doc.type === "minutes" ||
           doc.type === "proposal" ||
           doc.type === "report";
         var subjectFieldLabel = _t("field_subject");
         var dateFieldLabel = _t("field_date");
-        if (doc.type === "minutes") {
+        if (doc.type === "internal") {
+          subjectFieldLabel = _t("doc_title_internal_label").replace(/\s*\*$/, "");
+          dateFieldLabel = _t("doc_date_internal_label").replace(/\s*\*$/, "");
+        } else if (doc.type === "minutes") {
           subjectFieldLabel = _t("doc_title_minutes_label").replace(/\s*\*$/, "");
           dateFieldLabel = _t("doc_date_minutes_label").replace(/\s*\*$/, "");
         } else if (doc.type === "proposal") {
@@ -5565,6 +5615,8 @@
 
       document.addEventListener("keydown", function (e) {
         if (e.key === "Escape" && !dropdown.classList.contains("is-hidden")) {
+          e.preventDefault();
+          e.stopPropagation();
           dropdown.classList.add("is-hidden");
           bellBtn.setAttribute("aria-expanded", "false");
         }
@@ -5832,7 +5884,7 @@
     });
     if (el("addOtherButton")) {
       el("addOtherButton").addEventListener("click", function () {
-        var allowedOther = ["other", "minutes", "proposal", "report"].filter(function (t) {
+        var allowedOther = ["other", "internal", "minutes", "proposal", "report"].filter(function (t) {
           return hasDepartmentPermission(t);
         });
         openDocumentForm("create", null, allowedOther[0] || "other", true);
@@ -6180,26 +6232,82 @@
       resolveConfirm(false);
     });
 
-    document.addEventListener("keydown", function (event) {
-      if (event.key !== "Escape") return;
-      var prevModal = el("previewModal");
-      if (prevModal && prevModal.classList.contains("show")) {
-        closePreviewModal();
+    var ESC_MODAL_ORDER = [
+      "confirmModal",
+      "promptModal",
+      "previewModal",
+      "scanModal",
+      "detailModal",
+      "shareModal",
+      "editAttachmentModal",
+      "fileTypeModal",
+      "departmentModal",
+      "userModal",
+      "createTicketModal",
+      "editTicketModal",
+      "ticketChatModal",
+      "statsBreakdownModal",
+      "documentModal"
+    ];
+
+    var FORM_MODALS_WITH_DIRTY_CHECK = {
+      documentModal: true,
+      userModal: true,
+      departmentModal: true,
+      fileTypeModal: true,
+      promptModal: true,
+      editAttachmentModal: true,
+      createTicketModal: true,
+      editTicketModal: true,
+      ticketChatModal: true,
+      scanModal: true
+    };
+
+    function getTopVisibleModalId() {
+      for (var i = 0; i < ESC_MODAL_ORDER.length; i++) {
+        var modalId = ESC_MODAL_ORDER[i];
+        var node = el(modalId);
+        if (node && node.classList.contains("show")) return modalId;
+      }
+      return null;
+    }
+
+    async function closeModalByEscape(modalId) {
+      if (modalId === "confirmModal") {
+        if (confirmResolver) resolveConfirm(false);
         return;
       }
-      var shareM = el("shareModal");
-      if (shareM && shareM.classList.contains("show")) {
-        closeShareModal();
-        return;
-      }
-      if (state.uploadingAttachments) {
+      if (modalId === "documentModal" && state.uploadingAttachments) {
         toast("انتظر انتهاء رفع المرفقات قبل إغلاق النافذة.", "error");
         return;
       }
-      // النوافذ التي تحتوي حقول إدخال (مثل documentModal و userModal و fileTypeModal) لا تُغلق عند الضغط على Escape أو خارجها لمنع فقدان البيانات.
-      hideModal("detailModal");
-      hideModal("statsBreakdownModal");
-      if (confirmResolver) resolveConfirm(false);
+      if (FORM_MODALS_WITH_DIRTY_CHECK[modalId] && isModalDirty(modalId)) {
+        var ok = await confirmDialog(_t("confirm_discard_changes"), _t("discard_btn"));
+        if (!ok) return;
+      }
+      if (modalId === "promptModal") {
+        if (promptResolver) resolvePrompt(null);
+      } else if (modalId === "previewModal") {
+        closePreviewModal();
+      } else if (modalId === "scanModal") {
+        closeScanModal();
+      } else if (modalId === "shareModal") {
+        closeShareModal();
+      } else if (modalId === "documentModal") {
+        closeDocumentModal();
+      } else if (modalId === "editTicketModal") {
+        closeEditTicketModalHandler();
+      } else {
+        hideModal(modalId);
+      }
+    }
+
+    document.addEventListener("keydown", function (event) {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      var topModalId = getTopVisibleModalId();
+      if (!topModalId) return;
+      event.preventDefault();
+      closeModalByEscape(topModalId);
     });
 
     document.addEventListener("click", function (event) {

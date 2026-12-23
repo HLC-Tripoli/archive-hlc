@@ -581,8 +581,8 @@ test('additional document types (other, minutes, proposal, report) allow optiona
   assert.equal(otherDoc.reference, null);
   assert.equal(otherDoc.title, 'مراسلة أخرى بدون رقم إشاري وبموضوع إلزامي');
 
-  // إنشاء محضر اجتماع ومقترح وتقرير بحقول جزئية مع عنوان موضوع فقط
-  for (const t of ['minutes', 'proposal', 'report'] as const) {
+  // إنشاء مراسلة داخلية ومحضر اجتماع ومقترح وتقرير بحقول جزئية مع عنوان موضوع فقط
+  for (const t of ['internal', 'minutes', 'proposal', 'report'] as const) {
     const res = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
       payload: {
         type: t,
@@ -596,20 +596,41 @@ test('additional document types (other, minutes, proposal, report) allow optiona
     assert.equal(data.reference, null);
   }
 
-  // التحقق من الاستعلام بـ types المتعددة لصفحة مراسلات أخرى
+  // الملاحظات إلزامية للمستخدم العادي عند إنشاء مراسلة داخلية
+  const internalMissingNotes = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
+    payload: {
+      type: 'internal',
+      title: 'مراسلة داخلية بدون ملاحظات',
+    },
+  });
+  assert.equal(internalMissingNotes.statusCode, 400);
+  assert.equal(
+    (internalMissingNotes.json() as { error: { code: string } }).error.code,
+    'missing_notes',
+  );
+
+  // التحقق من الاستعلام بـ types المتعددة لصفحة مستندات أخرى
   const multiRes = await apiRequest(
     context.app,
     employeeClient,
     'GET',
-    '/documents?types=other,minutes,proposal,report',
+    '/documents?types=other,internal,minutes,proposal,report',
   );
   assert.equal(multiRes.statusCode, 200);
   const multiItems = (multiRes.json() as { items: Array<{ type: string }> }).items;
   const returnedTypes = new Set(multiItems.map((i) => i.type));
   assert.ok(returnedTypes.has('other'));
+  assert.ok(returnedTypes.has('internal'));
   assert.ok(returnedTypes.has('minutes'));
   assert.ok(returnedTypes.has('proposal'));
   assert.ok(returnedTypes.has('report'));
+
+  // التحقق من إحصاءات لوحة المعلومات للنوع الداخلي ضمن مستندات أخرى
+  const statsRes = await apiRequest(context.app, employeeClient, 'GET', '/stats/dashboard');
+  assert.equal(statsRes.statusCode, 200);
+  const dashStats = statsRes.json() as { other: number; internal: number };
+  assert.ok(dashStats.internal >= 1);
+  assert.ok(dashStats.other >= dashStats.internal);
 
   // التحقق من البحث في حقل الملاحظات (notes)
   const searchRes = await apiRequest(

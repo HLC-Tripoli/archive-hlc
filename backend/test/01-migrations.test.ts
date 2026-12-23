@@ -68,6 +68,7 @@ test('schema is created from scratch, applied once, and migrations are idempoten
     '0016_department_permissions_and_delivered_to.sql',
     '0017_remove_custody_and_ref_norm_idx.sql',
     '0018_document_links.sql',
+    '0019_internal_document_type.sql',
   ]);
 
   const { rows } = await pool.query<{ table_name: string }>(
@@ -165,6 +166,7 @@ test('schema is created from scratch, applied once, and migrations are idempoten
     '0016_department_permissions_and_delivered_to.sql',
     '0017_remove_custody_and_ref_norm_idx.sql',
     '0018_document_links.sql',
+    '0019_internal_document_type.sql',
   ]);
 });
 
@@ -206,6 +208,7 @@ test('employee-number migration preserves existing users and leaves their number
     '0016_department_permissions_and_delivered_to.sql',
     '0017_remove_custody_and_ref_norm_idx.sql',
     '0018_document_links.sql',
+    '0019_internal_document_type.sql',
     ]);
 
     const preserved = await pool.query<{
@@ -309,6 +312,7 @@ test('department migration preserves existing departments, users, documents, and
     '0016_department_permissions_and_delivered_to.sql',
     '0017_remove_custody_and_ref_norm_idx.sql',
     '0018_document_links.sql',
+    '0019_internal_document_type.sql',
     ]);
 
     const preserved = await pool.query<{
@@ -411,6 +415,7 @@ test('sequence-number migration preserves existing documents and files and leave
     '0016_department_permissions_and_delivered_to.sql',
     '0017_remove_custody_and_ref_norm_idx.sql',
     '0018_document_links.sql',
+    '0019_internal_document_type.sql',
     ]);
 
     const preserved = await pool.query<{

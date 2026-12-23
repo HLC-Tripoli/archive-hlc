@@ -14,6 +14,7 @@ export type DocumentTypeDb =
   | 'incoming'
   | 'outgoing'
   | 'other'
+  | 'internal'
   | 'minutes'
   | 'proposal'
   | 'report'
@@ -31,6 +32,7 @@ export const DOCUMENT_TYPES: readonly DocumentTypeDb[] = [
   'incoming',
   'outgoing',
   'other',
+  'internal',
   'minutes',
   'proposal',
   'report',
@@ -199,7 +201,8 @@ const LIST_SELECT = `
 const DOCUMENT_TYPE_SEARCH_KEYWORDS: ReadonlyArray<{ type: DocumentTypeDb; terms: readonly string[] }> = [
   { type: 'incoming', terms: ['incoming', 'وارد', 'الوارد'] },
   { type: 'outgoing', terms: ['outgoing', 'صادر', 'الصادر'] },
-  { type: 'other', terms: ['other', 'أخرى', 'اخرى', 'مراسلة أخرى', 'مراسلات أخرى'] },
+  { type: 'other', terms: ['other', 'أخرى', 'اخرى', 'مستند آخر', 'مستندات أخرى', 'مستندات اخرى', 'مراسلة أخرى', 'مراسلات أخرى'] },
+  { type: 'internal', terms: ['internal', 'داخلي', 'داخلية', 'مراسلة داخلية', 'مراسلات داخلية'] },
   { type: 'minutes', terms: ['minutes', 'محضر', 'محاضر'] },
   { type: 'proposal', terms: ['proposal', 'مقترح', 'مقترحات'] },
   { type: 'report', terms: ['report', 'تقرير', 'تقارير'] },

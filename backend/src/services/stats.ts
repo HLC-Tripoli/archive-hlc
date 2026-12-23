@@ -11,6 +11,7 @@ export interface DashboardStats {
   outgoing: number;
   other: number;
   otherOnly: number;
+  internal: number;
   minutes: number;
   proposal: number;
   report: number;
@@ -33,6 +34,7 @@ export async function getDashboardStats(
     outgoing: number;
     other: number;
     other_only: number;
+    internal: number;
     minutes: number;
     proposal: number;
     report: number;
@@ -44,8 +46,9 @@ export async function getDashboardStats(
        count(*) FILTER (WHERE deleted_at IS NOT NULL)::int AS deleted_documents,
        count(*) FILTER (WHERE deleted_at IS NULL AND doc_type = 'incoming' AND ($2::text[] IS NULL OR doc_type::text = ANY($2)))::int AS incoming,
        count(*) FILTER (WHERE deleted_at IS NULL AND doc_type = 'outgoing' AND ($2::text[] IS NULL OR doc_type::text = ANY($2)))::int AS outgoing,
-       count(*) FILTER (WHERE deleted_at IS NULL AND doc_type IN ('other', 'minutes', 'proposal', 'report', 'other_attachments', 'custody') AND ($2::text[] IS NULL OR doc_type::text = ANY($2)))::int AS other,
+       count(*) FILTER (WHERE deleted_at IS NULL AND doc_type IN ('other', 'internal', 'minutes', 'proposal', 'report', 'other_attachments', 'custody') AND ($2::text[] IS NULL OR doc_type::text = ANY($2)))::int AS other,
        count(*) FILTER (WHERE deleted_at IS NULL AND doc_type IN ('other', 'other_attachments') AND ($2::text[] IS NULL OR doc_type::text = ANY($2)))::int AS other_only,
+       count(*) FILTER (WHERE deleted_at IS NULL AND doc_type = 'internal' AND ($2::text[] IS NULL OR doc_type::text = ANY($2)))::int AS internal,
        count(*) FILTER (WHERE deleted_at IS NULL AND doc_type = 'minutes' AND ($2::text[] IS NULL OR doc_type::text = ANY($2)))::int AS minutes,
        count(*) FILTER (WHERE deleted_at IS NULL AND doc_type = 'proposal' AND ($2::text[] IS NULL OR doc_type::text = ANY($2)))::int AS proposal,
        count(*) FILTER (WHERE deleted_at IS NULL AND doc_type = 'report' AND ($2::text[] IS NULL OR doc_type::text = ANY($2)))::int AS report,
@@ -86,6 +89,7 @@ export async function getDashboardStats(
     outgoing: row?.outgoing ?? 0,
     other: row?.other ?? 0,
     otherOnly: row?.other_only ?? 0,
+    internal: row?.internal ?? 0,
     minutes: row?.minutes ?? 0,
     proposal: row?.proposal ?? 0,
     report: row?.report ?? 0,
