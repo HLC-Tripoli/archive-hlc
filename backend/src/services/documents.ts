@@ -202,7 +202,7 @@ const DOCUMENT_TYPE_SEARCH_KEYWORDS: ReadonlyArray<{ type: DocumentTypeDb; terms
   { type: 'incoming', terms: ['incoming', 'وارد', 'الوارد'] },
   { type: 'outgoing', terms: ['outgoing', 'صادر', 'الصادر'] },
   { type: 'other', terms: ['other', 'أخرى', 'اخرى', 'مستند آخر', 'مستندات أخرى', 'مستندات اخرى', 'مراسلة أخرى', 'مراسلات أخرى'] },
-  { type: 'internal', terms: ['internal', 'داخلي', 'داخلية', 'مراسلة داخلية', 'مراسلات داخلية'] },
+  { type: 'internal', terms: ['internal', 'داخلي', 'داخلية', 'مذكرة', 'مذكرة داخلية', 'مذكرات داخلية', 'مراسلة داخلية', 'مراسلات داخلية'] },
   { type: 'minutes', terms: ['minutes', 'محضر', 'محاضر'] },
   { type: 'proposal', terms: ['proposal', 'مقترح', 'مقترحات'] },
   { type: 'report', terms: ['report', 'تقرير', 'تقارير'] },
