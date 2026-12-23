@@ -1819,13 +1819,20 @@ hr,
 #changePasswordForm input,
 #promptForm input,
 .stacked-form input,
-.stacked-form select {
+.stacked-form select,
+.stacked-form textarea {
   width: 100%;
   padding: 12px;
   border: 1px solid var(--input-border, var(--border));
   border-radius: 8px;
   background: var(--input-bg);
   color: var(--input-text);
+  font-family: inherit;
+  box-sizing: border-box;
+}
+.stacked-form textarea {
+  resize: vertical;
+  min-height: 92px;
 }
 .panel hr {
   border: 0;
@@ -4152,6 +4159,23 @@ input.input-locked {
 /* نظام الإشعارات الجماعية (لوحة الإعدادات + نافذة عرض الرسالة) */
 .broadcast-form {
   max-width: 680px;
+}
+#adminNotificationsPanel .table-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+#broadcastHistorySearch {
+  flex: 1;
+  min-width: 220px;
+  max-width: 420px;
+  padding: 10px 12px;
+  border: 1px solid var(--input-border, var(--border));
+  border-radius: 8px;
+  background: var(--input-bg);
+  color: var(--input-text);
+  font-family: inherit;
 }
 .broadcast-divider {
   border: none;
