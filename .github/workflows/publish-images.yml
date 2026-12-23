@@ -13,8 +13,8 @@
 # الوسوم المنشورة (حزمة GHCR واحدة باسم المستودع):
 #   ghcr.io/hlc-tripoli/archive-hlc:api-latest            — أحدث بناء ناجح على main
 #   ghcr.io/hlc-tripoli/archive-hlc:web-latest            — أحدث بناء ناجح على main
-#   ghcr.io/hlc-tripoli/archive-hlc:api-test              — أحدث بناء ناجح على test
-#   ghcr.io/hlc-tripoli/archive-hlc:web-test              — أحدث بناء ناجح على test
+#   ghcr.io/hlc-tripoli/archive-hlc:api-dev               — أحدث بناء ناجح على dev
+#   ghcr.io/hlc-tripoli/archive-hlc:web-dev               — أحدث بناء ناجح على dev
 #   ghcr.io/hlc-tripoli/archive-hlc:api-sha-<short-sha>   — تثبيت التزام محدد
 #   ghcr.io/hlc-tripoli/archive-hlc:web-sha-<short-sha>
 #   ghcr.io/hlc-tripoli/archive-hlc:api-v1.2.3            — وسم إصدار (v*)
@@ -27,10 +27,10 @@ name: CI — بناء الصور ونشرها إلى GHCR
 
 on:
   push:
-    branches: [main, test]
+    branches: [main, dev]
     tags: ['v*']
   pull_request:
-    branches: [main, test]
+    branches: [main, dev]
   workflow_dispatch:
 
 concurrency:
@@ -152,9 +152,9 @@ jobs:
             tags="${tags},${IMAGE_REPO}:${COMPONENT}-${GITHUB_REF_NAME}"
           elif [ "${GITHUB_REF_TYPE}" = "branch" ] && [ "${GITHUB_REF_NAME}" = "main" ]; then
             tags="${tags},${IMAGE_REPO}:${COMPONENT}-latest"
-          elif [ "${GITHUB_REF_TYPE}" = "branch" ] && [ "${GITHUB_REF_NAME}" = "test" ]; then
-            version="test-${short_sha}"
-            tags="${tags},${IMAGE_REPO}:${COMPONENT}-test"
+          elif [ "${GITHUB_REF_TYPE}" = "branch" ] && [ "${GITHUB_REF_NAME}" = "dev" ]; then
+            version="dev-${short_sha}"
+            tags="${tags},${IMAGE_REPO}:${COMPONENT}-dev"
           fi
           {
             echo "tags=${tags}"

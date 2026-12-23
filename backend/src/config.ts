@@ -17,6 +17,7 @@ export interface AppConfig {
   logLevel: string;
   trustProxy: boolean;
   publicOrigin: string | null;
+  publicOrigins?: string[];
   databaseUrl: string;
   sessionTtlHours: number;
   cookieSecure: boolean;
@@ -118,6 +119,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
 
   const publicOriginRaw = (env.PUBLIC_ORIGIN ?? '').trim();
+  const publicOrigins = publicOriginRaw
+    ? Array.from(
+        new Set(
+          publicOriginRaw
+            .split(',')
+            .map((part) => part.trim())
+            .filter(Boolean)
+            .map((part) => normalizeOrigin(part, 'PUBLIC_ORIGIN')),
+        ),
+      )
+    : [];
 
   return {
     nodeEnv,
@@ -125,7 +137,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     port: readInt(env.PORT, 'PORT', 3000, 1, 65535),
     logLevel,
     trustProxy: readBool(env.TRUST_PROXY, 'TRUST_PROXY', isProduction),
-    publicOrigin: publicOriginRaw ? normalizeOrigin(publicOriginRaw, 'PUBLIC_ORIGIN') : null,
+    publicOrigin: publicOrigins[0] ?? null,
+    publicOrigins,
     databaseUrl: requireNonEmpty(env.DATABASE_URL, 'DATABASE_URL'),
     sessionTtlHours: readInt(env.SESSION_TTL_HOURS, 'SESSION_TTL_HOURS', 12, 1, 720),
     cookieSecure: readBool(env.COOKIE_SECURE, 'COOKIE_SECURE', isProduction),

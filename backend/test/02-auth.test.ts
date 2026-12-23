@@ -398,6 +398,40 @@ test('a configured PUBLIC_ORIGIN is enforced on mutations', async () => {
   }
 });
 
+test('comma-separated PUBLIC_ORIGIN allows multiple configured origins simultaneously', async () => {
+  const scoped = await createTestContext({
+    publicOrigin: 'https://dev-archive-hlc.mohandl3g.ly',
+    publicOrigins: ['https://dev-archive-hlc.mohandl3g.ly', 'https://test-archive-hlc.mohandl3g.ly'],
+  });
+  try {
+    const allowedDev = await scoped.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      headers: { origin: 'https://dev-archive-hlc.mohandl3g.ly' },
+      payload: { username: 'admin', password: 'password-123' },
+    });
+    assert.equal(allowedDev.statusCode, 200);
+
+    const allowedTest = await scoped.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      headers: { origin: 'https://test-archive-hlc.mohandl3g.ly' },
+      payload: { username: 'admin', password: 'password-123' },
+    });
+    assert.equal(allowedTest.statusCode, 200);
+
+    const rejected = await scoped.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      headers: { origin: 'https://evil.example' },
+      payload: { username: 'admin', password: 'password-123' },
+    });
+    assert.equal(rejected.statusCode, 403);
+  } finally {
+    await disposeTestContext(scoped);
+  }
+});
+
 test('password change verifies the current password and revokes the other sessions', async () => {
   const first = await loginClient(context.app, 'admin');
   const second = await loginClient(context.app, 'admin');
