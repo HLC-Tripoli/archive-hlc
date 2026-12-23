@@ -89,6 +89,7 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     logLevel: 'silent',
     trustProxy: false,
     publicOrigin: null,
+    publicOrigins: [],
     databaseUrl: testDatabaseUrl(),
     sessionTtlHours: 1,
     cookieSecure: false,

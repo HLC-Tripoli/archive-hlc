@@ -23,15 +23,30 @@ export interface OriginCheckInput {
  *   * غياب ترويستي Origin و Referer يعني عميلاً غير متصفح؛ لا يُرفض الطلب،
  *     بينما تبقى حماية CSRF مطبَّقة على كل الطلبات المرتبطة بجلسة.
  */
-export function isOriginAllowed(input: OriginCheckInput, config: Pick<AppConfig, 'publicOrigin'>): boolean {
-  const expected =
-    config.publicOrigin ?? (input.host ? `${input.protocol}://${input.host}` : null);
-  if (!expected) return false;
+export function isOriginAllowed(
+  input: OriginCheckInput,
+  config: Pick<AppConfig, 'publicOrigin' | 'publicOrigins'>,
+): boolean {
+  const configured =
+    config.publicOrigins && config.publicOrigins.length > 0
+      ? config.publicOrigins
+      : config.publicOrigin
+        ? [config.publicOrigin]
+        : [];
+  const expectedList =
+    configured.length > 0
+      ? configured
+      : input.host
+        ? [`${input.protocol}://${input.host}`]
+        : [];
+  if (expectedList.length === 0) return false;
   if (input.origin !== undefined && input.origin !== '') {
-    return normalizeOrigin(input.origin) === expected;
+    const origin = normalizeOrigin(input.origin);
+    return origin !== null && expectedList.includes(origin);
   }
   if (input.referer !== undefined && input.referer !== '') {
-    return normalizeOrigin(input.referer) === expected;
+    const referer = normalizeOrigin(input.referer);
+    return referer !== null && expectedList.includes(referer);
   }
   return true;
 }
