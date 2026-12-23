@@ -87,6 +87,8 @@ export interface DocumentListFilters {
   types?: DocumentTypeDb[];
   allowedTypes?: DocumentTypeDb[];
   departmentId?: string;
+  sender?: string;
+  recipient?: string;
   dateFrom?: string;
   dateTo?: string;
   includeDeleted: boolean;
@@ -297,6 +299,8 @@ export async function listDocuments(
     conditions.push(`doc.doc_type = ${addParam(filters.type)}`);
   }
   if (filters.departmentId) conditions.push(`doc.department_id = ${addParam(filters.departmentId)}`);
+  if (filters.sender) conditions.push(`btrim(coalesce(doc.sender, '')) = ${addParam(filters.sender)}`);
+  if (filters.recipient) conditions.push(`btrim(coalesce(doc.recipient, '')) = ${addParam(filters.recipient)}`);
   if (filters.dateFrom) conditions.push(`doc.transaction_date >= ${addParam(filters.dateFrom)}`);
   if (filters.dateTo) conditions.push(`doc.transaction_date <= ${addParam(filters.dateTo)}`);
 
@@ -710,6 +714,87 @@ export async function getDocumentHistoryEventById(
     actorDisplayName: row.actor_display_name,
     details: row.details,
     createdAt: row.created_at,
+  };
+}
+
+export async function getDocumentHistoryEventsFrom(
+  db: Queryable,
+  documentId: string,
+  targetEvent: { id: string; createdAt: Date },
+): Promise<DocumentHistoryEvent[]> {
+  const { rows } = await db.query<{
+    id: string;
+    action: string;
+    actor_username: string | null;
+    actor_display_name: string | null;
+    details: unknown;
+    created_at: Date;
+  }>(
+    `SELECT a.id, a.action, a.actor_username, u.display_name AS actor_display_name,
+            a.details, a.created_at
+       FROM audit_log a
+       LEFT JOIN users u ON u.id = a.actor_user_id
+      WHERE a.entity_type = 'document'
+        AND a.entity_id = $1
+        AND a.action IN ('document.updated', 'document.edit_restored')
+        AND (
+          a.created_at > $2
+          OR (a.created_at = $2 AND a.id >= $3::bigint)
+        )
+      ORDER BY a.created_at DESC, a.id DESC`,
+    [documentId, targetEvent.createdAt, targetEvent.id],
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    action: row.action,
+    actorUsername: row.actor_username,
+    actorDisplayName: row.actor_display_name,
+    details: row.details,
+    createdAt: row.created_at,
+  }));
+}
+
+export async function listDocumentParties(
+  pool: Pool,
+  access: DocumentAccessScope,
+  allowedTypes?: DocumentTypeDb[],
+): Promise<{ senders: string[]; recipients: string[] }> {
+  const params: unknown[] = [];
+  const conditions: string[] = ['doc.deleted_at IS NULL'];
+  const addParam = (val: unknown): string => {
+    params.push(val);
+    return `$${params.length}`;
+  };
+  if (!access.isAdmin) {
+    conditions.push(`doc.department_id = ${addParam(access.departmentId)}`);
+  }
+  if (allowedTypes) {
+    conditions.push(`doc.doc_type = ANY(${addParam(allowedTypes)})`);
+  }
+  const where = conditions.join(' AND ');
+  const [sendersRes, recipientsRes] = await Promise.all([
+    pool.query<{ val: string }>(
+      `SELECT DISTINCT btrim(doc.sender) AS val
+         FROM documents doc
+        WHERE ${where}
+          AND doc.sender IS NOT NULL
+          AND btrim(doc.sender) <> ''
+        ORDER BY val ASC`,
+      params,
+    ),
+    pool.query<{ val: string }>(
+      `SELECT DISTINCT btrim(doc.recipient) AS val
+         FROM documents doc
+        WHERE ${where}
+          AND doc.recipient IS NOT NULL
+          AND btrim(doc.recipient) <> ''
+        ORDER BY val ASC`,
+      params,
+    ),
+  ]);
+  return {
+    senders: sendersRes.rows.map((r) => r.val),
+    recipients: recipientsRes.rows.map((r) => r.val),
   };
 }
 

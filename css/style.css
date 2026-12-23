@@ -1109,10 +1109,11 @@ hr {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
   border: 0;
   border-radius: 8px;
-  padding: 7px 10px;
+  padding: 7px 9px;
+  min-width: 32px;
+  min-height: 32px;
   background: transparent;
   color: var(--muted);
   font-size: 12px;

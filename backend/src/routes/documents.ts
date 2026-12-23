@@ -27,6 +27,8 @@ import {
   getDocumentById,
   getDocumentHistory,
   getDocumentHistoryEventById,
+  getDocumentHistoryEventsFrom,
+  listDocumentParties,
   getDocumentWorkflow,
   insertDocument,
   listDocuments,
@@ -95,6 +97,8 @@ const LIST_QUERY_SCHEMA = {
     // مرشِّح متقاعد: يُقبل للتوافق ولا يؤثر في النتائج.
     status: { type: 'string', enum: DOCUMENT_STATUSES as unknown as string[] },
     departmentId: { type: 'string', maxLength: 64 },
+    sender: { type: 'string', maxLength: 200 },
+    recipient: { type: 'string', maxLength: 200 },
     dateFrom: { type: 'string', maxLength: 10 },
     dateTo: { type: 'string', maxLength: 10 },
     includeDeleted: { type: 'boolean', default: false },
@@ -121,6 +125,8 @@ interface DocumentListQuery {
   type?: DocumentTypeDb;
   types?: string;
   departmentId?: string;
+  sender?: string;
+  recipient?: string;
   dateFrom?: string;
   dateTo?: string;
   includeDeleted: boolean;
@@ -197,6 +203,8 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
           types: parsedTypes,
           allowedTypes: allowedDocTypesForUser(request.authUser!),
           departmentId: query.departmentId,
+          sender: query.sender?.trim() || undefined,
+          recipient: query.recipient?.trim() || undefined,
           dateFrom: query.dateFrom,
           dateTo: query.dateTo,
           includeDeleted,
@@ -285,6 +293,17 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
   );
 
   app.get(
+    '/documents/party-options',
+    { preHandler: guards.requireAuth },
+    async (request) => {
+      assertPermission(request.authUser!, 'view');
+      const access = resolveDocumentAccessScope(request.authUser!);
+      const allowedTypes = allowedDocTypesForUser(request.authUser!);
+      return listDocumentParties(pool, access, allowedTypes);
+    },
+  );
+
+  app.get(
     '/documents/:id/history',
     { preHandler: guards.requireAuth, schema: { params: ID_PARAMS_SCHEMA } },
     async (request) => {
@@ -338,89 +357,97 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
 
       const event = await getDocumentHistoryEventById(pool, id, auditId);
       if (!event) throw ApiError.notFound('سجل التعديل المطلوب غير موجود.');
-      const details = event.details as {
-        changes?: Array<{
-          field?: string;
-          before?: string | null;
-          after?: string | null;
-          beforeId?: string | null;
-          afterId?: string | null;
-        }>;
-      } | null;
-      const rawChanges = Array.isArray(details?.changes) ? details.changes : [];
-      if (rawChanges.length === 0) {
-        throw ApiError.badRequest('no_restorable_changes', 'لا يحتوي هذا السجل على حقول قابلة للاستعادة.');
+
+      // نجمع التعديلات من الأحدث إلى الأقدم حتى التعديل المستهدف، ونطبّق القيم السابقة (before)
+      // على كل حقل لإعادة المعاملة إلى حالتها الحقيقية الكاملة قبل هذا التعديل.
+      const eventsToRewind = await getDocumentHistoryEventsFrom(pool, id, event);
+      const patch: DocumentPatch = {};
+      for (const ev of eventsToRewind) {
+        const details = ev.details as {
+          changes?: Array<{
+            field?: string;
+            before?: string | null;
+            after?: string | null;
+            beforeId?: string | null;
+            afterId?: string | null;
+          }>;
+        } | null;
+        const rawChanges = Array.isArray(details?.changes) ? details.changes : [];
+        for (const ch of rawChanges) {
+          const field = ch?.field;
+          if (!field) continue;
+          const val = target === 'after' ? ch.after : ch.before;
+          if (field === 'departmentId') {
+            const explicitId = target === 'after' ? ch.afterId : ch.beforeId;
+            let resolvedDeptId: string | null = null;
+            if (explicitId !== undefined) {
+              resolvedDeptId = explicitId;
+            } else if (val && typeof val === 'string') {
+              const deptVal = val.trim();
+              if (isUuid(deptVal)) {
+                resolvedDeptId = deptVal;
+              } else {
+                const depRes = await pool.query<{ id: string }>(
+                  'SELECT id FROM departments WHERE lower(name) = lower($1) LIMIT 1',
+                  [deptVal],
+                );
+                if (!depRes.rows[0]) {
+                  throw ApiError.badRequest(
+                    'department_not_found',
+                    `تعذّر العثور على الإدارة «${deptVal}» لاستعادة التعديل.`,
+                  );
+                }
+                resolvedDeptId = depRes.rows[0].id;
+              }
+            }
+            if (!access.isAdmin && resolvedDeptId !== access.departmentId) {
+              throw new ApiError(
+                403,
+                'department_forbidden',
+                'لا يمكنك نقل المعاملة إلى إدارة أخرى عند استعادة التعديل.',
+              );
+            }
+            patch.departmentId = resolvedDeptId;
+          } else if (field === 'reference') {
+            patch.reference = typeof val === 'string' && val.trim() ? val.trim() : null;
+          } else if (field === 'sequenceNumber') {
+            const seq = normalizeSequenceNumber(typeof val === 'string' ? val : null);
+            if (seq && seq.length > SEQUENCE_NUMBER_MAX_LENGTH) {
+              throw ApiError.badRequest(
+                'sequence_number_too_long',
+                `رقم التسلسل أطول من الحد المسموح (${SEQUENCE_NUMBER_MAX_LENGTH} حرفاً).`,
+              );
+            }
+            patch.sequenceNumber = seq;
+          } else if (field === 'title') {
+            patch.title = typeof val === 'string' && val.trim() ? val.trim() : null;
+          } else if (field === 'type') {
+            if (typeof val === 'string' && (DOCUMENT_TYPES as readonly string[]).includes(val)) {
+              patch.type = val as DocumentTypeDb;
+            }
+          } else if (field === 'date') {
+            if (typeof val === 'string' && val.trim()) {
+              if (!isValidIsoDate(val.trim())) {
+                throw ApiError.badRequest('invalid_date', 'التاريخ المسجل في النسخة غير صالح.');
+              }
+              patch.date = val.trim();
+            }
+          } else if (field === 'sender') {
+            patch.sender = typeof val === 'string' ? val.trim() : '';
+          } else if (field === 'recipient') {
+            patch.recipient = typeof val === 'string' ? val.trim() : '';
+          } else if (field === 'deliveredTo') {
+            patch.deliveredTo = typeof val === 'string' && val.trim() ? val.trim() : null;
+          } else if (field === 'notes') {
+            patch.notes = typeof val === 'string' ? val.trim() : '';
+          }
+        }
+        // عند اختيار target = 'after' نطبّق الحدث المستهدف فقط (للتوافق الخلفي).
+        if (target === 'after') break;
       }
 
-      const patch: DocumentPatch = {};
-      for (const ch of rawChanges) {
-        const field = ch?.field;
-        if (!field) continue;
-        const val = target === 'after' ? ch.after : ch.before;
-        if (field === 'departmentId') {
-          const explicitId = target === 'after' ? ch.afterId : ch.beforeId;
-          let resolvedDeptId: string | null = null;
-          if (explicitId !== undefined) {
-            resolvedDeptId = explicitId;
-          } else if (val && typeof val === 'string') {
-            const deptVal = val.trim();
-            if (isUuid(deptVal)) {
-              resolvedDeptId = deptVal;
-            } else {
-              const depRes = await pool.query<{ id: string }>(
-                'SELECT id FROM departments WHERE lower(name) = lower($1) LIMIT 1',
-                [deptVal],
-              );
-              if (!depRes.rows[0]) {
-                throw ApiError.badRequest(
-                  'department_not_found',
-                  `تعذّر العثور على الإدارة «${deptVal}» لاستعادة التعديل.`,
-                );
-              }
-              resolvedDeptId = depRes.rows[0].id;
-            }
-          }
-          if (!access.isAdmin && resolvedDeptId !== access.departmentId) {
-            throw new ApiError(
-              403,
-              'department_forbidden',
-              'لا يمكنك نقل المعاملة إلى إدارة أخرى عند استعادة التعديل.',
-            );
-          }
-          patch.departmentId = resolvedDeptId;
-        } else if (field === 'reference') {
-          patch.reference = typeof val === 'string' && val.trim() ? val.trim() : null;
-        } else if (field === 'sequenceNumber') {
-          const seq = normalizeSequenceNumber(typeof val === 'string' ? val : null);
-          if (seq && seq.length > SEQUENCE_NUMBER_MAX_LENGTH) {
-            throw ApiError.badRequest(
-              'sequence_number_too_long',
-              `رقم التسلسل أطول من الحد المسموح (${SEQUENCE_NUMBER_MAX_LENGTH} حرفاً).`,
-            );
-          }
-          patch.sequenceNumber = seq;
-        } else if (field === 'title') {
-          patch.title = typeof val === 'string' && val.trim() ? val.trim() : null;
-        } else if (field === 'type') {
-          if (typeof val === 'string' && (DOCUMENT_TYPES as readonly string[]).includes(val)) {
-            patch.type = val as DocumentTypeDb;
-          }
-        } else if (field === 'date') {
-          if (typeof val === 'string' && val.trim()) {
-            if (!isValidIsoDate(val.trim())) {
-              throw ApiError.badRequest('invalid_date', 'التاريخ المسجل في النسخة غير صالح.');
-            }
-            patch.date = val.trim();
-          }
-        } else if (field === 'sender') {
-          patch.sender = typeof val === 'string' ? val.trim() : '';
-        } else if (field === 'recipient') {
-          patch.recipient = typeof val === 'string' ? val.trim() : '';
-        } else if (field === 'deliveredTo') {
-          patch.deliveredTo = typeof val === 'string' && val.trim() ? val.trim() : null;
-        } else if (field === 'notes') {
-          patch.notes = typeof val === 'string' ? val.trim() : '';
-        }
+      if (Object.keys(patch).length === 0) {
+        throw ApiError.badRequest('no_restorable_changes', 'لا يحتوي هذا السجل على حقول قابلة للاستعادة.');
       }
 
       const targetType = patch.type ?? existing.type;
@@ -453,9 +480,9 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
         }
       }
 
-      let updateResult;
+      let rewindResult;
       try {
-        updateResult = await withTransaction(pool, async (client) => {
+        rewindResult = await withTransaction(pool, async (client) => {
           const res = await updateDocument(client, id, patch, user.id, access);
           if (res.status === 'not_found') throw ApiError.notFound('المعاملة غير موجودة.');
           if (res.status === 'deleted') {
@@ -464,30 +491,24 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
           if (res.status === 'department_forbidden') {
             throw new ApiError(403, 'department_forbidden', 'لا يمكنك نقل المعاملة إلى إدارة أخرى.');
           }
-          if (res.changedFields.length > 0) {
-            await writeAudit(
-              client,
-              {
-                actorUserId: user.id,
-                actorUsername: user.username,
-                action: 'document.edit_restored',
-                entityType: 'document',
-                entityId: id,
-                details: {
-                  sourceAuditId: auditId,
-                  sourceAction: event.action,
-                  sourceCreatedAt: event.createdAt,
-                  target,
-                  reference: patch.reference !== undefined ? patch.reference : existing.reference,
-                  title: patch.title !== undefined ? patch.title : existing.title,
-                  changedFields: res.changedFields,
-                  changes: res.changes,
-                },
-              },
-              auditContextOf(request),
-            );
-          }
-          return res;
+
+          // حذف هذا التعديل وكافة التعديلات الأحدث منه من سجل التدقيق (الاحتفاظ بتسجيل المعاملة document.created).
+          const delRes = await client.query(
+            `DELETE FROM audit_log
+              WHERE entity_type = 'document'
+                AND entity_id = $1
+                AND action IN ('document.updated', 'document.edit_restored')
+                AND (
+                  created_at > $2
+                  OR (created_at = $2 AND id >= $3::bigint)
+                )`,
+            [id, event.createdAt, event.id],
+          );
+
+          return {
+            ...res,
+            deletedEventsCount: delRes.rowCount ?? 0,
+          };
         });
       } catch (err) {
         if (err && typeof err === 'object' && (err as { code?: string }).code === '23505') {
@@ -501,10 +522,11 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
 
       const document = await getDocumentById(pool, id, access);
       return {
-        status: updateResult.changedFields.length > 0 ? 'restored' : 'no_change',
+        status: 'restored',
         document,
-        changedFields: updateResult.changedFields,
-        changes: updateResult.changes,
+        changedFields: rewindResult.changedFields,
+        changes: rewindResult.changes,
+        deletedEventsCount: rewindResult.deletedEventsCount,
       };
     },
   );

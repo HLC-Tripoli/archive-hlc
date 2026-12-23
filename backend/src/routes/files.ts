@@ -396,26 +396,7 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRoutesDeps): 
         },
       );
 
-      await writeAudit(
-        pool,
-        {
-          actorUserId: user.id,
-          actorUsername: user.username,
-          action: 'file.restored',
-          entityType: 'document_file',
-          entityId: restored.id,
-          details: {
-            documentId: restored.documentId,
-            restoredFromFileId: restored.restoredFromFileId,
-            originalName: restored.originalName,
-            size: restored.sizeBytes,
-            mimeType: restored.mimeType,
-          },
-        },
-        { ip: request.ip, userAgent: (request.headers['user-agent'] ?? '') || null },
-      );
-
-      reply.code(201);
+      reply.code(200);
       return {
         file: {
           id: restored.id,
@@ -426,6 +407,8 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRoutesDeps): 
           createdAt: restored.createdAt,
         },
         restoredFromFileId: restored.restoredFromFileId,
+        removedCount: restored.removedCount,
+        deletedAuditCount: restored.deletedAuditCount,
       };
     },
   );

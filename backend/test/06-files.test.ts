@@ -481,7 +481,7 @@ test('POST /files/check-duplicate detects active SHA-256 matches, enforces depar
   assert.equal((archivedCheck.json() as { duplicates: unknown[] }).duplicates.length, 0);
 });
 
-test('POST /files/:id/restore restores archived file as a new independent active copy and logs file.restored', async () => {
+test('POST /files/:id/restore rewinds to archived file, removes newer versions and newer file history', async () => {
   const bytesV1 = Buffer.from('%PDF-1.4\n%version-one\n%%EOF\n');
   const bytesV2 = Buffer.from('%PDF-1.4\n%version-two\n%%EOF\n');
   const docId = await createDocument('FILE-RESTORE-1');
@@ -512,40 +512,43 @@ test('POST /files/:id/restore restores archived file as a new independent active
   const forbidden = await apiRequest(context.app, viewerClient, 'POST', `/files/${oldFileId}/restore`);
   assert.equal(forbidden.statusCode, 403);
 
-  // Restore archived v1 as a brand-new active copy
+  // Restore archived v1 -> reactivates v1 directly, deletes v2 and newer file.* audit rows
   const restoreRes = await apiRequest(context.app, employeeClient, 'POST', `/files/${oldFileId}/restore`);
-  assert.equal(restoreRes.statusCode, 201, restoreRes.body);
-  const restoredFile = (restoreRes.json() as { file: { id: string; originalName: string } }).file;
-  assert.notEqual(restoredFile.id, oldFileId);
-  assert.notEqual(restoredFile.id, activeV2Id);
-  assert.equal(restoredFile.originalName, 'memo-v1.pdf');
+  assert.equal(restoreRes.statusCode, 200, restoreRes.body);
+  const restoredBody = restoreRes.json() as {
+    file: { id: string; originalName: string };
+    removedCount: number;
+    deletedAuditCount: number;
+  };
+  assert.equal(restoredBody.file.id, oldFileId);
+  assert.equal(restoredBody.file.originalName, 'memo-v1.pdf');
+  assert.equal(restoredBody.removedCount, 1);
+  assert.ok(restoredBody.deletedAuditCount >= 1);
 
-  // Active document now has BOTH v2 and restored copy of v1
+  // Active document now has ONLY reactivated v1 (v2 removed)
   const docRes = await apiRequest(context.app, employeeClient, 'GET', `/documents/${docId}`);
   const activeIds = (docRes.json() as { document: { files: Array<{ id: string }> } }).document.files.map(
     (f) => f.id,
   );
-  assert.ok(activeIds.includes(activeV2Id));
-  assert.ok(activeIds.includes(restoredFile.id));
-  assert.ok(!activeIds.includes(oldFileId));
+  assert.ok(activeIds.includes(oldFileId));
+  assert.ok(!activeIds.includes(activeV2Id));
 
-  // History keeps archived row untouched and includes file.restored event
+  // History has no archived rows and no file.replaced/file.restored rows
   const histRes = await apiRequest(context.app, employeeClient, 'GET', `/documents/${docId}/history`);
   const hist = histRes.json() as {
     events: Array<{ action: string }>;
     archivedFiles: Array<{ id: string }>;
   };
-  assert.ok(hist.archivedFiles.some((f) => f.id === oldFileId));
-  assert.ok(hist.events.some((e) => e.action === 'file.restored'));
+  assert.equal(hist.archivedFiles.length, 0);
+  assert.ok(!hist.events.some((e) => e.action === 'file.replaced'));
+  assert.ok(!hist.events.some((e) => e.action === 'file.restored'));
 
-  // Purging the original archived file does NOT break downloading the restored active copy
-  const purgeRes = await apiRequest(context.app, adminClient, 'DELETE', `/files/${oldFileId}/permanent`);
-  assert.equal(purgeRes.statusCode, 200, purgeRes.body);
+  // Reactivated v1 downloads cleanly with original bytes
   const downloadRestored = await apiRequest(
     context.app,
     employeeClient,
     'GET',
-    `/files/${restoredFile.id}/download`,
+    `/files/${oldFileId}/download`,
   );
   assert.equal(downloadRestored.statusCode, 200);
   assert.ok(downloadRestored.rawPayload.equals(bytesV1));

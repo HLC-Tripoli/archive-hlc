@@ -191,6 +191,8 @@
         q: "",
         type: "",
         departmentId: "",
+        sender: "",
+        recipient: "",
         dateFrom: "",
         dateTo: "",
         sort: "createdAt",
@@ -198,7 +200,7 @@
         includeDeleted: false,
         total: 0
       },
-      users: { page: 1, pageSize: 10, q: "", role: "", isActive: "", total: 0 },
+      users: { page: 1, pageSize: 10, q: "", role: "", departmentId: "", isActive: "", total: 0 },
       audit: { page: 1, pageSize: 20, q: "", dateFrom: "", dateTo: "", total: 0 }
     };
   }
@@ -1072,6 +1074,21 @@
     });
     archiveSelect.value = currentArchive;
     formSelect.value = currentForm;
+    var usersDeptSelect = el("usersDepartmentFilter");
+    if (usersDeptSelect) {
+      var currentUsersDept = usersDeptSelect.value;
+      usersDeptSelect.innerHTML =
+        '<option value="">' + escapeHTML(_t("all_departments")) + "</option>" +
+        '<option value="none">' + escapeHTML(_t("unassigned_dept")) + "</option>";
+      state.departments.forEach(function (department) {
+        var opt = document.createElement("option");
+        opt.value = department.id;
+        opt.textContent =
+          department.name + (department.isActive ? "" : " (" + _t("disabled") + ")");
+        usersDeptSelect.appendChild(opt);
+      });
+      usersDeptSelect.value = currentUsersDept;
+    }
     var otherAttSelect = el("other_attachmentsDeptFilter") || el("otherAttachmentsDeptFilter");
     if (otherAttSelect) {
       var curVal = otherAttSelect.value;
@@ -1547,6 +1564,8 @@
       // department_id الحالي في قاعدة البيانات، فلا تؤثر أي حالة قديمة
       // في المتصفح ولا يمكن فرض إدارة أخرى عبر المرشِّح.
       departmentId: isAdmin() ? (view && view.departmentId) : undefined,
+      sender: (view && view.sender) || undefined,
+      recipient: (view && view.recipient) || undefined,
       dateFrom: (view && view.dateFrom) || undefined,
       dateTo: (view && view.dateTo) || undefined,
       sort: (view && view.sort) || "createdAt",
@@ -3031,6 +3050,41 @@
     return '<div class="history-event-note">' + escapeHTML(fileNoteParts.join(" — ")) + "</div>";
   }
 
+  async function loadArchivePartyOptions() {
+    var senderSelect = el("senderFilter");
+    var recipientSelect = el("recipientFilter");
+    if (!senderSelect && !recipientSelect) return;
+    try {
+      var data = await api.get("/documents/party-options");
+      var senders = Array.isArray(data && data.senders) ? data.senders : [];
+      var recipients = Array.isArray(data && data.recipients) ? data.recipients : [];
+      if (senderSelect) {
+        var prevSender = senderSelect.value;
+        senderSelect.innerHTML = '<option value="">' + escapeHTML(_t("all_senders")) + "</option>";
+        senders.forEach(function (name) {
+          var opt = document.createElement("option");
+          opt.value = name;
+          opt.textContent = name;
+          senderSelect.appendChild(opt);
+        });
+        senderSelect.value = senders.indexOf(prevSender) !== -1 ? prevSender : "";
+      }
+      if (recipientSelect) {
+        var prevRecipient = recipientSelect.value;
+        recipientSelect.innerHTML = '<option value="">' + escapeHTML(_t("all_recipients")) + "</option>";
+        recipients.forEach(function (name) {
+          var opt = document.createElement("option");
+          opt.value = name;
+          opt.textContent = name;
+          recipientSelect.appendChild(opt);
+        });
+        recipientSelect.value = recipients.indexOf(prevRecipient) !== -1 ? prevRecipient : "";
+      }
+    } catch (error) {
+      /* تجاهل تعذّر جلب قوائم من/إلى */
+    }
+  }
+
   function renderHistoryEventActions(ev, documentId, docDeleted) {
     if (docDeleted) return "";
     if (!isAdmin() && !hasPermission("edit")) return "";
@@ -3046,15 +3100,51 @@
       '">' +
       escapeHTML(_t("restore_edit_before")) +
       "</button>" +
-      '<button type="button" class="small-button" data-history-action="restore-edit" data-target="after" data-audit-id="' +
-      escapeHTML(String(ev.id)) +
-      '" data-doc-id="' +
-      escapeHTML(String(documentId)) +
-      '">' +
-      escapeHTML(_t("restore_edit_after")) +
-      "</button>" +
       "</div>"
     );
+  }
+
+  function groupDocumentHistoryEvents(rawEvents) {
+    var list = Array.isArray(rawEvents) ? rawEvents : [];
+    var createdIdx = -1;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].action === "document.created") {
+        createdIdx = i;
+        break;
+      }
+    }
+    if (createdIdx === -1) return list;
+    var createdEv = list[createdIdx];
+    var createdTime = new Date(createdEv.createdAt).getTime();
+    var createdActor = String(createdEv.actorUsername || createdEv.actorDisplayName || "");
+    var mergedNames = [];
+    var skipIds = {};
+    for (var j = 0; j < list.length; j++) {
+      if (j === createdIdx) continue;
+      var ev = list[j];
+      if (!ev || ev.action !== "file.uploaded") continue;
+      var evActor = String(ev.actorUsername || ev.actorDisplayName || "");
+      var evTime = new Date(ev.createdAt).getTime();
+      var diff = evTime - createdTime;
+      if (evActor === createdActor && diff >= 0 && diff <= 120000) {
+        var det = ev.details || {};
+        var fname = det.originalName || det.filename || det.name || "";
+        if (fname) mergedNames.push(fname);
+        skipIds[String(ev.id)] = true;
+      }
+    }
+    if (!mergedNames.length) return list;
+    var grouped = [];
+    for (var k = 0; k < list.length; k++) {
+      var item = list[k];
+      if (skipIds[String(item.id)]) continue;
+      if (k === createdIdx) {
+        grouped.push(Object.assign({}, item, { _mergedFiles: mergedNames.reverse() }));
+      } else {
+        grouped.push(item);
+      }
+    }
+    return grouped;
   }
 
   function renderArchivedFileActions(file, documentId, docDeleted) {
@@ -3100,7 +3190,7 @@
   }
 
   function renderDocumentHistoryContent(panel, documentId, data, docDeleted) {
-    var events = data && Array.isArray(data.events) ? data.events : [];
+    var events = groupDocumentHistoryEvents(data && Array.isArray(data.events) ? data.events : []);
     var archivedFiles = data && Array.isArray(data.archivedFiles) ? data.archivedFiles : [];
 
     var eventsHtml = events.length
@@ -3108,16 +3198,23 @@
         events
           .map(function (ev) {
             var actor = ev.actorDisplayName || ev.actorUsername || "—";
+            var hasMergedFiles = Array.isArray(ev._mergedFiles) && ev._mergedFiles.length > 0;
+            var actionTitle = hasMergedFiles
+              ? _t("action_document_created_with_file")
+              : getActionLabel(ev.action);
+            var detailsHtml = hasMergedFiles
+              ? '<div class="history-event-note">📎 ' + escapeHTML(ev._mergedFiles.join("، ")) + "</div>"
+              : renderHistoryEventDetails(ev);
             return (
               '<div class="history-event-card">' +
               '<div class="history-event-header">' +
-              '<span class="history-event-action">' + escapeHTML(getActionLabel(ev.action)) + "</span>" +
+              '<span class="history-event-action">' + escapeHTML(actionTitle) + "</span>" +
               '<span class="history-event-time">' + escapeHTML(formatDateTime(ev.createdAt)) + "</span>" +
               "</div>" +
               '<div class="history-event-meta"><span class="history-event-actor">' +
               escapeHTML(actor) +
               "</span></div>" +
-              renderHistoryEventDetails(ev) +
+              detailsHtml +
               renderHistoryEventActions(ev, documentId, docDeleted) +
               "</div>"
             );
@@ -3723,13 +3820,14 @@
       var data = await api.get("/users", {
         q: (view && view.q) || undefined,
         role: (view && view.role) || undefined,
+        departmentId: (view && view.departmentId) || undefined,
         isActive: !view || view.isActive === "" ? undefined : view.isActive,
         page: (view && view.page) || 1,
         pageSize: (view && view.pageSize) || 10
       });
       view.total = data.total;
       view.page = data.page;
-      if (!view.q && !view.role && (view.isActive === "" || view.isActive === undefined)) {
+      if (!view.q && !view.role && !view.departmentId && (view.isActive === "" || view.isActive === undefined)) {
         state.totalUsersCount = data.total;
       }
       var totalCountEl = el("usersTotalCount");
@@ -5192,11 +5290,15 @@
       loadDocumentsView("other");
     } else if (pageId === "archive") {
       loadDepartmentsForSelects();
+      loadArchivePartyOptions();
       loadDocumentsView("archive");
     } else if (pageId === "departments") {
       loadDepartmentListPage();
     } else if (pageId === "users") {
-      if (isAdmin()) loadUsers();
+      if (isAdmin()) {
+        loadDepartmentsForSelects();
+        loadUsers();
+      }
     } else if (pageId === "audit") {
       if (isAdmin()) loadAudit();
     } else if (pageId === "settings") {
@@ -6160,6 +6262,8 @@
         if (el("archiveSearch")) el("archiveSearch").value = "";
         if (el("typeFilter")) el("typeFilter").value = "";
         if (el("departmentFilter")) el("departmentFilter").value = "";
+        if (el("senderFilter")) el("senderFilter").value = "";
+        if (el("recipientFilter")) el("recipientFilter").value = "";
         if (el("includeDeletedFilter")) el("includeDeletedFilter").checked = false;
         if (el("emptyTrashButton")) el("emptyTrashButton").classList.add("is-hidden");
         if (el("sortFilter")) el("sortFilter").value = "date:desc";
@@ -6739,6 +6843,8 @@
     var archiveSelects = [
       ["typeFilter", "type"],
       ["departmentFilter", "departmentId"],
+      ["senderFilter", "sender"],
+      ["recipientFilter", "recipient"],
       ["dateFromFilter", "dateFrom"],
       ["dateToFilter", "dateTo"],
       ["sortFilter", "sort"]
@@ -6809,6 +6915,8 @@
         el("archiveSearch").value = "";
         el("typeFilter").value = "";
         el("departmentFilter").value = "";
+        if (el("senderFilter")) el("senderFilter").value = "";
+        if (el("recipientFilter")) el("recipientFilter").value = "";
         el("dateFromFilter").value = "";
         el("dateToFilter").value = "";
         el("sortFilter").value = "date:desc";
@@ -6822,6 +6930,8 @@
         view.q = "";
         view.type = "";
         view.departmentId = "";
+        view.sender = "";
+        view.recipient = "";
         view.dateFrom = "";
         view.dateTo = "";
         view.sort = "date";
@@ -6987,6 +7097,14 @@
       el("usersRoleFilter").addEventListener("change", function () {
         var view = getView("users");
         view.role = el("usersRoleFilter").value;
+        view.page = 1;
+        loadUsers();
+      });
+    }
+    if (el("usersDepartmentFilter")) {
+      el("usersDepartmentFilter").addEventListener("change", function () {
+        var view = getView("users");
+        view.departmentId = el("usersDepartmentFilter").value;
         view.page = 1;
         loadUsers();
       });

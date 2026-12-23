@@ -94,6 +94,7 @@ export interface ListUsersFilters {
   q?: string;
   role?: UserRole;
   isActive?: boolean;
+  departmentId?: string;
   page: number;
   pageSize: number;
 }
@@ -120,6 +121,11 @@ export async function listUsers(
   }
   if (filters.role) conditions.push(`u.role = ${addParam(filters.role)}`);
   if (filters.isActive !== undefined) conditions.push(`u.is_active = ${addParam(filters.isActive)}`);
+  if (filters.departmentId === 'none') {
+    conditions.push('u.department_id IS NULL');
+  } else if (filters.departmentId) {
+    conditions.push(`u.department_id = ${addParam(filters.departmentId)}`);
+  }
 
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 

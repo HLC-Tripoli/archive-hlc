@@ -110,10 +110,9 @@
       button.setAttribute("data-mode", item);
       button.setAttribute("aria-checked", "false");
       button.setAttribute("aria-label", LABELS[item]);
+      button.setAttribute("title", LABELS[item]);
       button.setAttribute("tabindex", "-1");
-      button.innerHTML =
-        ICONS[item] +
-        '<span class="theme-toggle-label">' + LABELS[item] + "</span>";
+      button.innerHTML = ICONS[item];
       button.addEventListener("click", function () {
         applyMode(item, true);
         button.focus();

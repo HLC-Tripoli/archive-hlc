@@ -357,112 +357,122 @@ export interface RestoreArchivedFileInput {
 }
 
 /**
- * يستعيد مرفقاً مؤرشفاً كنسخة نشطة جديدة (مع نسخ الكائن في التخزين إلى مفتاح
- * جديد مستقل)، ويبقي النسخة المؤرشفة الأصلية سليمة دون مساس بسجل التعديلات.
+ * يعيد المرفق المؤرشف إلى الحالة النشطة مباشرةً، مع حذف المرفقات الأحدث
+ * وأحداث سجل المرفقات الأحدث من نقطة الأرشفة (تراجع حقيقي إلى هذه النسخة).
  */
 export async function restoreArchivedFile(
   deps: RestoreArchivedFileDeps,
   input: RestoreArchivedFileInput,
-): Promise<FileRecordPublic & { documentId: string; restoredFromFileId: string }> {
-  const { rows: srcRows } = await deps.pool.query<{
-    id: string;
-    document_id: string;
-    original_name: string;
-    mime_type: string;
-    size_bytes: string | number;
-    checksum_sha256: string | null;
-    original_checksum_sha256: string | null;
-    storage_provider: string;
-    storage_key: string;
-    archived_at: Date | null;
-    doc_type: string;
-    doc_deleted_at: Date | null;
-  }>(
-    `SELECT f.id, f.document_id, f.original_name, f.mime_type, f.size_bytes,
-            f.checksum_sha256, f.original_checksum_sha256, f.storage_provider, f.storage_key,
-            f.archived_at, doc.doc_type::text AS doc_type, doc.deleted_at AS doc_deleted_at
-       FROM document_files f
-       JOIN documents doc ON doc.id = f.document_id
-      WHERE f.id = $1
-        AND ($2::boolean OR doc.department_id = $3)`,
-    [input.fileId, input.access.isAdmin, input.access.departmentId],
-  );
-  const src = srcRows[0];
-  if (!src || src.doc_deleted_at) {
-    throw ApiError.notFound('الملف غير موجود.');
-  }
-  input.assertDocTypeAllowed?.(src.doc_type);
-  if (!src.archived_at) {
-    throw ApiError.conflict('file_not_archived', 'هذا المرفق نشط بالفعل ولا يحتاج إلى استعادة.');
-  }
-  if (src.storage_provider !== deps.storage.name) {
-    throw new ApiError(
-      409,
-      'unsupported_storage_provider',
-      'هذا المرفق مخزّن على مزوّد تخزين غير مفعّل حالياً.',
-    );
-  }
-
-  const ext = extensionOf(src.original_name) ?? extensionOf(src.storage_key) ?? 'bin';
-  const newFileId = randomUUID();
-  const newStorageKey = buildStorageKey(src.document_id, newFileId, ext);
-  const sizeBytes = Number(src.size_bytes);
-
-  const sourceObj = await deps.storage.getObject(src.storage_key);
-  await deps.storage.putObject(newStorageKey, sourceObj.body, {
-    contentType: src.mime_type,
-    contentLength: sourceObj.contentLength ?? sizeBytes,
-  });
-
+): Promise<FileRecordPublic & { documentId: string; restoredFromFileId: string; removedCount: number; deletedAuditCount: number }> {
+  const client = await deps.pool.connect();
+  let removedKeys: string[] = [];
+  let result: FileRecordPublic & { documentId: string; restoredFromFileId: string; removedCount: number; deletedAuditCount: number };
   try {
-    const { rows } = await deps.pool.query<{ id: string; created_at: Date }>(
-      `INSERT INTO document_files
-         (id, document_id, original_name, mime_type, size_bytes, checksum_sha256,
-          original_checksum_sha256, storage_provider, storage_key, uploaded_by, created_at)
-       SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now()
-         FROM documents doc
-        WHERE doc.id = $2
-          AND doc.deleted_at IS NULL
-          AND ($11::boolean OR doc.department_id = $12)
-       RETURNING id, created_at`,
-      [
-        newFileId,
-        src.document_id,
-        src.original_name,
-        src.mime_type,
-        sizeBytes,
-        src.checksum_sha256,
-        src.original_checksum_sha256 ?? src.checksum_sha256,
-        deps.storage.name,
-        newStorageKey,
-        input.userId,
-        input.access.isAdmin,
-        input.access.departmentId,
-      ],
+    await client.query('BEGIN');
+    const { rows: srcRows } = await client.query<{
+      id: string;
+      document_id: string;
+      original_name: string;
+      mime_type: string;
+      size_bytes: string | number;
+      checksum_sha256: string | null;
+      storage_provider: string;
+      storage_key: string;
+      archived_at: Date | null;
+      created_at: Date;
+      doc_type: string;
+      doc_deleted_at: Date | null;
+    }>(
+      `SELECT f.id, f.document_id, f.original_name, f.mime_type, f.size_bytes,
+              f.checksum_sha256, f.storage_provider, f.storage_key,
+              f.archived_at, f.created_at, doc.doc_type::text AS doc_type, doc.deleted_at AS doc_deleted_at
+         FROM document_files f
+         JOIN documents doc ON doc.id = f.document_id
+        WHERE f.id = $1
+          AND ($2::boolean OR doc.department_id = $3)
+        FOR UPDATE OF f`,
+      [input.fileId, input.access.isAdmin, input.access.departmentId],
     );
-    const created = rows[0];
-    if (!created) {
-      throw ApiError.notFound('المعاملة غير موجودة.');
+    const src = srcRows[0];
+    if (!src || src.doc_deleted_at) {
+      throw ApiError.notFound('الملف غير موجود.');
     }
-    await deps.pool.query(
+    input.assertDocTypeAllowed?.(src.doc_type);
+    if (!src.archived_at) {
+      throw ApiError.conflict('file_not_archived', 'هذا المرفق نشط بالفعل ولا يحتاج إلى استعادة.');
+    }
+
+    // حذف المرفقات النشطة أو المؤرشفة التي أضيفت/استُبدلت عند أو بعد تاريخ أرشفة هذه النسخة.
+    const toRemoveRes = await client.query<{ id: string; storage_key: string }>(
+      `DELETE FROM document_files
+        WHERE document_id = $1
+          AND id <> $2
+          AND (
+            (archived_at IS NULL AND created_at >= $3)
+            OR (archived_at IS NOT NULL AND archived_at > $3)
+          )
+        RETURNING id, storage_key`,
+      [src.document_id, src.id, src.archived_at],
+    );
+    removedKeys = toRemoveRes.rows.map((r) => r.storage_key);
+
+    // إعادة تفعيل النسخة المؤرشفة مباشرةً كمرفق نشط
+    await client.query(
+      `UPDATE document_files
+          SET archived_at = NULL,
+              archived_reason = NULL,
+              archived_by = NULL
+        WHERE id = $1`,
+      [src.id],
+    );
+
+    // حذف أحداث المرفقات الأحدث من نقطة الأرشفة في سجل التدقيق
+    const delAuditRes = await client.query(
+      `DELETE FROM audit_log
+        WHERE entity_type = 'document_file'
+          AND details->>'documentId' = $1
+          AND action IN ('file.uploaded', 'file.replaced', 'file.archived', 'file.deleted', 'file.purged', 'file.restored')
+          AND created_at >= $2`,
+      [src.document_id, src.archived_at],
+    );
+
+    await client.query(
       'UPDATE documents SET updated_by = $2, updated_at = now() WHERE id = $1 AND deleted_at IS NULL',
       [src.document_id, input.userId],
     );
-    return {
-      id: created.id,
+
+    await client.query('COMMIT');
+    result = {
+      id: src.id,
       documentId: src.document_id,
       restoredFromFileId: src.id,
       originalName: src.original_name,
       mimeType: src.mime_type,
-      sizeBytes,
+      sizeBytes: Number(src.size_bytes),
       checksumSha256: src.checksum_sha256,
-      createdAt: created.created_at,
+      createdAt: src.created_at,
       uploadedByName: null,
+      removedCount: toRemoveRes.rowCount ?? 0,
+      deletedAuditCount: delAuditRes.rowCount ?? 0,
     };
   } catch (error) {
-    await deps.storage.deleteObject(newStorageKey).catch(() => undefined);
+    await client.query('ROLLBACK').catch(() => undefined);
     throw error;
+  } finally {
+    client.release();
   }
+
+  for (const key of removedKeys) {
+    const stillRef = await deps.pool.query(
+      'SELECT 1 FROM document_files WHERE storage_key = $1 LIMIT 1',
+      [key],
+    );
+    if (stillRef.rowCount === 0) {
+      await deps.storage.deleteObject(key).catch(() => undefined);
+    }
+  }
+
+  return result;
 }
 
 export interface StoreAttachmentInput {

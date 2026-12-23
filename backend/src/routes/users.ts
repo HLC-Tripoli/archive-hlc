@@ -93,6 +93,7 @@ export function registerUserRoutes(app: FastifyInstance, deps: UserRoutesDeps): 
             q: { type: 'string', maxLength: 100 },
             role: { type: 'string', enum: ROLE_ENUM },
             isActive: { type: 'boolean' },
+            departmentId: { type: 'string', maxLength: 64 },
             page: { type: 'integer', minimum: 1, default: 1 },
             pageSize: { type: 'integer', minimum: 1, maximum: 100, default: 25 },
           },
@@ -104,13 +105,19 @@ export function registerUserRoutes(app: FastifyInstance, deps: UserRoutesDeps): 
         q?: string;
         role?: 'admin' | 'employee';
         isActive?: boolean;
+        departmentId?: string;
         page: number;
         pageSize: number;
       };
+      const rawDept = query.departmentId?.trim() || undefined;
+      if (rawDept && rawDept !== 'none' && !isUuid(rawDept)) {
+        throw ApiError.badRequest('invalid_department', 'معرّف الإدارة غير صالح.');
+      }
       const result = await listUsers(pool, {
         q: query.q?.trim() || undefined,
         role: query.role,
         isActive: query.isActive,
+        departmentId: rawDept,
         page: query.page,
         pageSize: query.pageSize,
       });
