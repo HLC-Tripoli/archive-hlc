@@ -81,7 +81,7 @@ export async function createDepartment(
   name: string,
   permissions?: string[],
 ): Promise<DepartmentRecord> {
-  const perms = permissions && permissions.length > 0 ? permissions : [...DEFAULT_DEPARTMENT_PERMISSIONS];
+  const perms = Array.isArray(permissions) ? permissions : [...DEFAULT_DEPARTMENT_PERMISSIONS];
   const { rows } = await db.query<{ id: string }>(
     'INSERT INTO departments (name, permissions) VALUES ($1, $2) RETURNING id',
     [name, perms],

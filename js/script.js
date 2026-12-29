@@ -1237,14 +1237,19 @@
   }
 
   function openDepartmentModal(department) {
-    if (!department || !el("departmentModal")) return;
+    if (!el("departmentModal")) return;
     showFormError("deptModalError", "");
-    el("deptModalId").value = department.id;
-    el("deptModalName").value = department.name || "";
-    var deptPerms = Array.isArray(department.permissions) ? department.permissions : [];
+    var isEdit = Boolean(department && department.id);
+    if (el("deptModalTitle")) {
+      el("deptModalTitle").textContent = _t(isEdit ? "dept_modal_edit" : "dept_modal_add");
+    }
+    el("deptModalId").value = isEdit ? department.id : "";
+    el("deptModalName").value = isEdit ? (department.name || "") : "";
+    var deptPerms = isEdit && Array.isArray(department.permissions) ? department.permissions : null;
     document.querySelectorAll("[data-dept-modal-perm]").forEach(function (input) {
       var key = input.dataset.deptModalPerm;
-      input.checked = deptPerms.indexOf(key) !== -1;
+      // في وضع الإضافة الجديدة: تُفعَّل كافة الصلاحيات افتراضياً ليعدّلها المدير قبل الحفظ مباشرة.
+      input.checked = isEdit ? (deptPerms ? deptPerms.indexOf(key) !== -1 : false) : true;
     });
     showModal("departmentModal");
     el("deptModalName").focus();
@@ -1254,7 +1259,7 @@
     event.preventDefault();
     var deptId = el("deptModalId").value;
     var name = el("deptModalName").value.trim();
-    if (!deptId || !name) {
+    if (!name) {
       showFormError("deptModalError", "اسم الإدارة مطلوب.");
       return;
     }
@@ -1267,9 +1272,14 @@
     var btn = el("saveDepartmentButton");
     setBusy(btn, true, _t("saving"));
     try {
-      await api.patch("/departments/" + deptId, { name: name, permissions: permissions });
+      if (deptId) {
+        await api.patch("/departments/" + deptId, { name: name, permissions: permissions });
+        toast(_t("dept_perm_saved") || "تم تحديث بيانات وصلاحيات الإدارة بنجاح.");
+      } else {
+        await api.post("/departments", { name: name, permissions: permissions });
+        toast(_t("dept_added_success") || "تمت إضافة الإدارة بنجاح.");
+      }
       hideModal("departmentModal");
-      toast(_t("dept_perm_saved") || "تم تحديث بيانات وصلاحيات الإدارة بنجاح.");
       loadDepartmentListPage();
     } catch (error) {
       showFormError("deptModalError", errorMessage(error));
@@ -8070,19 +8080,11 @@
       });
     }
 
-    el("departmentForm").addEventListener("submit", async function (event) {
-      event.preventDefault();
-      var name = el("departmentName").value.trim();
-      if (!name) return;
-      try {
-        await api.post("/departments", { name: name });
-        el("departmentName").value = "";
-        toast("تمت إضافة الإدارة.");
-        loadDepartmentListPage();
-      } catch (error) {
-        toast(errorMessage(error), "error");
-      }
-    });
+    if (el("addDepartmentButton")) {
+      el("addDepartmentButton").addEventListener("click", function () {
+        openDepartmentModal(null);
+      });
+    }
     el("includeInactiveDepartments").addEventListener("change", function () {
       loadDepartmentListPage();
     });
