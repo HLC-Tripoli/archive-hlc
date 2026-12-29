@@ -70,6 +70,7 @@ test('schema is created from scratch, applied once, and migrations are idempoten
     '0018_document_links.sql',
     '0019_internal_document_type.sql',
     '0020_notification_broadcasts.sql',
+    '0021_popup_broadcasts_and_nonunique_reference.sql',
   ]);
 
   const { rows } = await pool.query<{ table_name: string }>(
@@ -169,6 +170,7 @@ test('schema is created from scratch, applied once, and migrations are idempoten
     '0018_document_links.sql',
     '0019_internal_document_type.sql',
     '0020_notification_broadcasts.sql',
+    '0021_popup_broadcasts_and_nonunique_reference.sql',
   ]);
 });
 
@@ -212,6 +214,7 @@ test('employee-number migration preserves existing users and leaves their number
     '0018_document_links.sql',
     '0019_internal_document_type.sql',
     '0020_notification_broadcasts.sql',
+    '0021_popup_broadcasts_and_nonunique_reference.sql',
     ]);
 
     const preserved = await pool.query<{
@@ -317,6 +320,7 @@ test('department migration preserves existing departments, users, documents, and
     '0018_document_links.sql',
     '0019_internal_document_type.sql',
     '0020_notification_broadcasts.sql',
+    '0021_popup_broadcasts_and_nonunique_reference.sql',
     ]);
 
     const preserved = await pool.query<{
@@ -421,6 +425,7 @@ test('sequence-number migration preserves existing documents and files and leave
     '0018_document_links.sql',
     '0019_internal_document_type.sql',
     '0020_notification_broadcasts.sql',
+    '0021_popup_broadcasts_and_nonunique_reference.sql',
     ]);
 
     const preserved = await pool.query<{

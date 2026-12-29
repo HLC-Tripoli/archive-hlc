@@ -758,15 +758,16 @@ export async function getDocumentHistoryEventsAfter(
             a.details, a.created_at
        FROM audit_log a
        LEFT JOIN users u ON u.id = a.actor_user_id
+       JOIN audit_log pt ON pt.id = $2::bigint
       WHERE a.entity_type = 'document'
         AND a.entity_id = $1
         AND a.action IN ('document.updated', 'document.edit_restored')
         AND (
-          a.created_at > $2
-          OR (a.created_at = $2 AND a.id > $3::bigint)
+          a.created_at > pt.created_at
+          OR (a.created_at = pt.created_at AND a.id > pt.id)
         )
       ORDER BY a.created_at DESC, a.id DESC`,
-    [documentId, pointEvent.createdAt, pointEvent.id],
+    [documentId, pointEvent.id],
   );
   return rows.map((row) => ({
     id: row.id,
@@ -795,15 +796,16 @@ export async function getDocumentHistoryEventsFrom(
             a.details, a.created_at
        FROM audit_log a
        LEFT JOIN users u ON u.id = a.actor_user_id
+       JOIN audit_log pt ON pt.id = $2::bigint
       WHERE a.entity_type = 'document'
         AND a.entity_id = $1
         AND a.action IN ('document.updated', 'document.edit_restored')
         AND (
-          a.created_at > $2
-          OR (a.created_at = $2 AND a.id >= $3::bigint)
+          a.created_at > pt.created_at
+          OR (a.created_at = pt.created_at AND a.id >= pt.id)
         )
       ORDER BY a.created_at DESC, a.id DESC`,
-    [documentId, targetEvent.createdAt, targetEvent.id],
+    [documentId, targetEvent.id],
   );
   return rows.map((row) => ({
     id: row.id,

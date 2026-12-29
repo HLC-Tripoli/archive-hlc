@@ -155,6 +155,7 @@ test('admin may create and clear a document department; an employee cannot choos
   const employeeNull = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
     payload: {
       reference: 'REF-EMP-NULL',
+      sequenceNumber: 'EMP-NULL-1',
       title: 'محاولة بدون إدارة',
       type: 'incoming',
       date: '2026-05-20',
@@ -171,6 +172,7 @@ test('admin may create and clear a document department; an employee cannot choos
   const employeeOther = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
     payload: {
       reference: 'REF-EMP-OTHER',
+      sequenceNumber: 'EMP-OTHER-1',
       title: 'محاولة إدارة أخرى',
       type: 'incoming',
       date: '2026-05-20',
@@ -367,7 +369,7 @@ test('sequence number is mandatory for employees on incoming/outgoing, optional 
   assert.equal(bySequenceBody.total, 1);
   assert.equal(bySequenceBody.items[0]!.reference, 'SEQ-001');
 
-  const byLetters = await apiRequest(context.app, employeeClient, 'GET', '/documents?q=A');
+  const byLetters = await apiRequest(context.app, employeeClient, 'GET', '/documents?q=0012/A');
   assert.equal((byLetters.json() as { total: number }).total, 1);
 
   const sorted = await apiRequest(

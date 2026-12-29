@@ -223,8 +223,8 @@ test('Broadcast department/user targeting and popup announcement dismiss flow', 
   const deptA = (deptARes.json() as { department: { id: string } }).department.id;
   const deptB = (deptBRes.json() as { department: { id: string } }).department.id;
 
-  const userARes = await createTestUser(context.pool, { username: 'net_emp', role: 'employee', departmentId: deptA });
-  const userB1Res = await createTestUser(context.pool, { username: 'fin_emp1', role: 'employee', departmentId: deptB });
+  const userAId = await createTestUser(context.pool, { username: 'net_emp', role: 'employee', departmentId: deptA });
+  const userB1Id = await createTestUser(context.pool, { username: 'fin_emp1', role: 'employee', departmentId: deptB });
   await createTestUser(context.pool, { username: 'fin_emp2', role: 'employee', departmentId: deptB });
 
   const netClient = await loginClient(context.app, 'net_emp');
@@ -239,7 +239,7 @@ test('Broadcast department/user targeting and popup announcement dismiss flow', 
   assert.equal(targetsRes.statusCode, 200);
   const targets = targetsRes.json() as { departments: Array<{ id: string }>; users: Array<{ id: string }> };
   assert.ok(targets.departments.some((d) => d.id === deptA));
-  assert.ok(targets.users.some((u) => u.id === userARes.id));
+  assert.ok(targets.users.some((u) => u.id === userAId));
 
   // Send popup broadcast to all of Dept A + only fin_emp1 from Dept B
   const sendRes = await apiRequest(context.app, adminClient, 'POST', '/notifications/broadcasts', {
@@ -249,7 +249,7 @@ test('Broadcast department/user targeting and popup announcement dismiss flow', 
       body: 'تم تفعيل ميزات جديدة اليوم.',
       isPopup: true,
       departmentIds: [deptA],
-      userIds: [userB1Res.id],
+      userIds: [userB1Id],
     },
   });
   assert.equal(sendRes.statusCode, 201, sendRes.body);

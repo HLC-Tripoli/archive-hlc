@@ -508,18 +508,21 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
             throw new ApiError(403, 'department_forbidden', 'لا يمكنك نقل المعاملة إلى إدارة أخرى.');
           }
 
-          // حذف التعديلات الأحدث من نقطة الاستعادة (الاحتفاظ بالحدث المستهدف في وضع point، وبـ document.created دائماً).
+          // حذف التعديلات الأحدث من نقطة الاستعادة بالاعتماد على الطابع الزمني الدقيق في قاعدة البيانات
+          // (تجنّب فقدان دقة الميكروثانية عند تمرير Date عبر JavaScript).
           const idComparator = target === 'point' ? '>' : '>=';
           const delRes = await client.query(
-            `DELETE FROM audit_log
-              WHERE entity_type = 'document'
-                AND entity_id = $1
-                AND action IN ('document.updated', 'document.edit_restored')
+            `DELETE FROM audit_log target_row
+              USING audit_log pt
+              WHERE pt.id = $2::bigint
+                AND target_row.entity_type = 'document'
+                AND target_row.entity_id = $1
+                AND target_row.action IN ('document.updated', 'document.edit_restored')
                 AND (
-                  created_at > $2
-                  OR (created_at = $2 AND id ${idComparator} $3::bigint)
+                  target_row.created_at > pt.created_at
+                  OR (target_row.created_at = pt.created_at AND target_row.id ${idComparator} pt.id)
                 )`,
-            [id, event.createdAt, event.id],
+            [id, event.id],
           );
 
           return {
