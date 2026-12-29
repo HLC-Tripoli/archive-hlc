@@ -666,7 +666,7 @@ test('additional document types (other, minutes, proposal, report) allow optiona
   assert.equal(otherDoc.title, 'مراسلة أخرى بدون رقم إشاري وبموضوع إلزامي');
 
   // إنشاء مراسلة داخلية ومحضر اجتماع ومقترح وتقرير بحقول جزئية مع عنوان موضوع فقط
-  for (const t of ['internal', 'minutes', 'proposal', 'report'] as const) {
+  for (const t of ['internal', 'minutes', 'proposal', 'report', 'plans', 'bill_of_quantities', 'final_handover', 'costs', 'field_visit_report'] as const) {
     const res = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
       payload: {
         type: t,
@@ -680,7 +680,7 @@ test('additional document types (other, minutes, proposal, report) allow optiona
     assert.equal(data.reference, null);
   }
 
-  // الملاحظات إلزامية للمستخدم العادي عند إنشاء مراسلة داخلية
+  // الملاحظات إلزامية للمستخدم العادي عند إنشاء مراسلة داخلية أو أي من الأنواع الخمسة الجديدة
   const internalMissingNotes = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
     payload: {
       type: 'internal',
@@ -693,18 +693,51 @@ test('additional document types (other, minutes, proposal, report) allow optiona
     'missing_notes',
   );
 
+  const plansMissingNotes = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
+    payload: {
+      type: 'plans',
+      title: 'مخطط بدون ملاحظات',
+    },
+  });
+  assert.equal(plansMissingNotes.statusCode, 400);
+  assert.equal(
+    (plansMissingNotes.json() as { error: { code: string } }).error.code,
+    'missing_notes',
+  );
+
   // التحقق من الاستعلام بـ types المتعددة لصفحة مستندات أخرى
   const multiRes = await apiRequest(
     context.app,
     employeeClient,
     'GET',
-    '/documents?types=other,internal,minutes,proposal,report',
+    '/documents?types=other,internal,minutes,proposal,report,plans,bill_of_quantities,final_handover,costs,field_visit_report',
   );
   assert.equal(multiRes.statusCode, 200);
   const multiItems = (multiRes.json() as { items: Array<{ type: string }> }).items;
   const returnedTypes = new Set(multiItems.map((i) => i.type));
   assert.ok(returnedTypes.has('other'));
   assert.ok(returnedTypes.has('internal'));
+  assert.ok(returnedTypes.has('plans'));
+  assert.ok(returnedTypes.has('bill_of_quantities'));
+  assert.ok(returnedTypes.has('final_handover'));
+  assert.ok(returnedTypes.has('costs'));
+  assert.ok(returnedTypes.has('field_visit_report'));
+
+  // التحقق من ظهور العدادات الخمسة الجديدة في إحصائيات لوحة التحكم
+  const statsRes = await apiRequest(context.app, employeeClient, 'GET', '/stats/dashboard');
+  assert.equal(statsRes.statusCode, 200);
+  const statsBody = statsRes.json() as {
+    plans: number;
+    billOfQuantities: number;
+    finalHandover: number;
+    costs: number;
+    fieldVisitReport: number;
+  };
+  assert.equal(statsBody.plans, 1);
+  assert.equal(statsBody.billOfQuantities, 1);
+  assert.equal(statsBody.finalHandover, 1);
+  assert.equal(statsBody.costs, 1);
+  assert.equal(statsBody.fieldVisitReport, 1);
   assert.ok(returnedTypes.has('minutes'));
   assert.ok(returnedTypes.has('proposal'));
   assert.ok(returnedTypes.has('report'));

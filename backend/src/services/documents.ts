@@ -18,6 +18,11 @@ export type DocumentTypeDb =
   | 'minutes'
   | 'proposal'
   | 'report'
+  | 'plans'
+  | 'bill_of_quantities'
+  | 'final_handover'
+  | 'costs'
+  | 'field_visit_report'
   | 'other_attachments'
   | 'custody';
 
@@ -36,9 +41,32 @@ export const DOCUMENT_TYPES: readonly DocumentTypeDb[] = [
   'minutes',
   'proposal',
   'report',
+  'plans',
+  'bill_of_quantities',
+  'final_handover',
+  'costs',
+  'field_visit_report',
   'other_attachments',
   'custody',
 ];
+
+export const OTHER_GROUP_DOCUMENT_TYPES: readonly DocumentTypeDb[] = [
+  'other',
+  'internal',
+  'minutes',
+  'proposal',
+  'report',
+  'plans',
+  'bill_of_quantities',
+  'final_handover',
+  'costs',
+  'field_visit_report',
+  'other_attachments',
+];
+
+export function isOtherGroupDocumentType(type: string): boolean {
+  return (OTHER_GROUP_DOCUMENT_TYPES as readonly string[]).includes(type);
+}
 export const DOCUMENT_STATUSES: readonly DocumentStatus[] = ['new', 'in_progress', 'completed', 'archived'];
 export const DEFAULT_DOCUMENT_STATUS: DocumentStatus = 'new';
 
@@ -211,6 +239,11 @@ const DOCUMENT_TYPE_SEARCH_KEYWORDS: ReadonlyArray<{ type: DocumentTypeDb; terms
   { type: 'minutes', terms: ['minutes', 'محضر', 'محاضر'] },
   { type: 'proposal', terms: ['proposal', 'مقترح', 'مقترحات'] },
   { type: 'report', terms: ['report', 'تقرير', 'تقارير'] },
+  { type: 'plans', terms: ['plans', 'plan', 'مخطط', 'مخططات'] },
+  { type: 'bill_of_quantities', terms: ['bill of quantities', 'boq', 'جدول كميات', 'جداول كميات', 'كميات'] },
+  { type: 'final_handover', terms: ['final handover', 'handover', 'استلام نهائي', 'لجان استلام النهائي', 'لجنة استلام'] },
+  { type: 'costs', terms: ['costs', 'cost', 'تكلفة', 'تكاليف'] },
+  { type: 'field_visit_report', terms: ['field visit', 'زيارات ميدانية', 'زيارة ميدانية', 'تقرير زيارات ميدانية'] },
   { type: 'other_attachments', terms: ['other_attachments', 'مرفقات أخرى', 'مرفقات اخرى', 'attachments'] },
 ];
 

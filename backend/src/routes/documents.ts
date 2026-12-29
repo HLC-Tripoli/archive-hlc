@@ -33,6 +33,7 @@ import {
   listDocumentParties,
   getDocumentWorkflow,
   insertDocument,
+  isOtherGroupDocumentType,
   listDocuments,
   normalizeSequenceNumber,
   restoreDocument,
@@ -477,13 +478,7 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
         }
         assertDepartmentPermission(user, 'delivered_to');
       }
-      const isOtherGroup =
-        targetType === 'other' ||
-        targetType === 'internal' ||
-        targetType === 'minutes' ||
-        targetType === 'proposal' ||
-        targetType === 'report' ||
-        targetType === 'other_attachments';
+      const isOtherGroup = isOtherGroupDocumentType(targetType);
       if (patch.title !== undefined && !patch.title) {
         throw ApiError.badRequest('invalid_title', 'موضوع الرسالة مطلوب.');
       }
@@ -733,13 +728,7 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
       const title = body.title?.trim() || null;
       const notes = (body.notes ?? '').trim();
       const sequenceNumber = normalizeSequenceNumber(body.sequenceNumber);
-      const isOtherGroup =
-        body.type === 'other' ||
-        body.type === 'internal' ||
-        body.type === 'minutes' ||
-        body.type === 'proposal' ||
-        body.type === 'report' ||
-        body.type === 'other_attachments';
+      const isOtherGroup = isOtherGroupDocumentType(body.type);
       if (access.isAdmin) {
         // المدير يتمتع بصلاحية كاملة دون تقييد؛ يظل عنوان الموضوع فقط مطلوباً لضمان قابلية التعريف في القاعدة.
         if (!title) {
@@ -938,13 +927,7 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
       }
       assertDepartmentPermission(request.authUser!, docTypeToDeptPerm(existing.type));
       assertDepartmentPermission(request.authUser!, docTypeToDeptPerm(targetType));
-      const isOtherGroup =
-        targetType === 'other' ||
-        targetType === 'internal' ||
-        targetType === 'minutes' ||
-        targetType === 'proposal' ||
-        targetType === 'report' ||
-        targetType === 'other_attachments';
+      const isOtherGroup = isOtherGroupDocumentType(targetType);
       if (patch.title !== undefined && !patch.title) {
         throw ApiError.badRequest('invalid_title', 'موضوع الرسالة مطلوب.');
       }

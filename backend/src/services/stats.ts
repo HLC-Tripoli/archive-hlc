@@ -15,6 +15,11 @@ export interface DashboardStats {
   minutes: number;
   proposal: number;
   report: number;
+  plans: number;
+  billOfQuantities: number;
+  finalHandover: number;
+  costs: number;
+  fieldVisitReport: number;
   custody: number;
   thisMonth: number;
   departments: number;
@@ -38,6 +43,11 @@ export async function getDashboardStats(
     minutes: number;
     proposal: number;
     report: number;
+    plans: number;
+    bill_of_quantities: number;
+    final_handover: number;
+    costs: number;
+    field_visit_report: number;
     custody: number;
     this_month: number;
   }>(
@@ -46,12 +56,17 @@ export async function getDashboardStats(
        count(*) FILTER (WHERE deleted_at IS NOT NULL)::int AS deleted_documents,
        count(*) FILTER (WHERE deleted_at IS NULL AND doc_type = 'incoming' AND ($2::text[] IS NULL OR doc_type::text = ANY($2)))::int AS incoming,
        count(*) FILTER (WHERE deleted_at IS NULL AND doc_type = 'outgoing' AND ($2::text[] IS NULL OR doc_type::text = ANY($2)))::int AS outgoing,
-       count(*) FILTER (WHERE deleted_at IS NULL AND doc_type IN ('other', 'internal', 'minutes', 'proposal', 'report', 'other_attachments', 'custody') AND ($2::text[] IS NULL OR doc_type::text = ANY($2)))::int AS other,
+       count(*) FILTER (WHERE deleted_at IS NULL AND doc_type IN ('other', 'internal', 'minutes', 'proposal', 'report', 'plans', 'bill_of_quantities', 'final_handover', 'costs', 'field_visit_report', 'other_attachments', 'custody') AND ($2::text[] IS NULL OR doc_type::text = ANY($2)))::int AS other,
        count(*) FILTER (WHERE deleted_at IS NULL AND doc_type IN ('other', 'other_attachments') AND ($2::text[] IS NULL OR doc_type::text = ANY($2)))::int AS other_only,
        count(*) FILTER (WHERE deleted_at IS NULL AND doc_type = 'internal' AND ($2::text[] IS NULL OR doc_type::text = ANY($2)))::int AS internal,
        count(*) FILTER (WHERE deleted_at IS NULL AND doc_type = 'minutes' AND ($2::text[] IS NULL OR doc_type::text = ANY($2)))::int AS minutes,
        count(*) FILTER (WHERE deleted_at IS NULL AND doc_type = 'proposal' AND ($2::text[] IS NULL OR doc_type::text = ANY($2)))::int AS proposal,
        count(*) FILTER (WHERE deleted_at IS NULL AND doc_type = 'report' AND ($2::text[] IS NULL OR doc_type::text = ANY($2)))::int AS report,
+       count(*) FILTER (WHERE deleted_at IS NULL AND doc_type = 'plans' AND ($2::text[] IS NULL OR doc_type::text = ANY($2)))::int AS plans,
+       count(*) FILTER (WHERE deleted_at IS NULL AND doc_type = 'bill_of_quantities' AND ($2::text[] IS NULL OR doc_type::text = ANY($2)))::int AS bill_of_quantities,
+       count(*) FILTER (WHERE deleted_at IS NULL AND doc_type = 'final_handover' AND ($2::text[] IS NULL OR doc_type::text = ANY($2)))::int AS final_handover,
+       count(*) FILTER (WHERE deleted_at IS NULL AND doc_type = 'costs' AND ($2::text[] IS NULL OR doc_type::text = ANY($2)))::int AS costs,
+       count(*) FILTER (WHERE deleted_at IS NULL AND doc_type = 'field_visit_report' AND ($2::text[] IS NULL OR doc_type::text = ANY($2)))::int AS field_visit_report,
        count(*) FILTER (WHERE deleted_at IS NULL AND doc_type = 'custody' AND ($2::text[] IS NULL OR doc_type::text = ANY($2)))::int AS custody,
        count(*) FILTER (WHERE deleted_at IS NULL AND created_at >= date_trunc('month', now()) AND ($2::text[] IS NULL OR doc_type::text = ANY($2)))::int AS this_month
      FROM documents
@@ -93,6 +108,11 @@ export async function getDashboardStats(
     minutes: row?.minutes ?? 0,
     proposal: row?.proposal ?? 0,
     report: row?.report ?? 0,
+    plans: row?.plans ?? 0,
+    billOfQuantities: row?.bill_of_quantities ?? 0,
+    finalHandover: row?.final_handover ?? 0,
+    costs: row?.costs ?? 0,
+    fieldVisitReport: row?.field_visit_report ?? 0,
     custody: row?.custody ?? 0,
     thisMonth: row?.this_month ?? 0,
     // الموظف يرى إدارته الحالية فقط (واحدة)، والمدير يرى العدد العالمي.

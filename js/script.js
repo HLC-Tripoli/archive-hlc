@@ -44,6 +44,23 @@
     return res !== key ? res : (PAGE_TITLES[pageId] || pageId);
   }
 
+  var OTHER_GROUP_TYPES = [
+    "other",
+    "internal",
+    "minutes",
+    "proposal",
+    "report",
+    "plans",
+    "bill_of_quantities",
+    "final_handover",
+    "costs",
+    "field_visit_report"
+  ];
+
+  function isOtherGroupType(type) {
+    return type === "other_attachments" || OTHER_GROUP_TYPES.indexOf(type) !== -1;
+  }
+
   function getTypeLabel(type) {
     if (type === "incoming") return _t("type_incoming");
     if (type === "outgoing") return _t("type_outgoing");
@@ -53,6 +70,11 @@
     if (type === "minutes") return _t("type_minutes");
     if (type === "proposal") return _t("type_proposal");
     if (type === "report") return _t("type_report");
+    if (type === "plans") return _t("type_plans");
+    if (type === "bill_of_quantities") return _t("type_bill_of_quantities");
+    if (type === "final_handover") return _t("type_final_handover");
+    if (type === "costs") return _t("type_costs");
+    if (type === "field_visit_report") return _t("type_field_visit_report");
     return type || _t("none");
   }
 
@@ -296,13 +318,9 @@
   }
 
   function hasAnyOtherPermission() {
-    return (
-      hasDepartmentPermission("other") ||
-      hasDepartmentPermission("internal") ||
-      hasDepartmentPermission("minutes") ||
-      hasDepartmentPermission("proposal") ||
-      hasDepartmentPermission("report")
-    );
+    return OTHER_GROUP_TYPES.some(function (perm) {
+      return hasDepartmentPermission(perm);
+    });
   }
 
   function setFieldLabel(node, text) {
@@ -648,7 +666,7 @@
     }
     var val = String(rawValue || "").trim();
     var docType = el("documentType") ? el("documentType").value : state.documentType;
-    var isOtherGroup = docType === "other" || docType === "internal" || docType === "other_attachments" || docType === "minutes" || docType === "proposal" || docType === "report";
+    var isOtherGroup = isOtherGroupType(docType);
     if (!val || isOtherGroup) {
       hideReferenceSuggestions();
       hideReferenceWarning();
@@ -851,7 +869,7 @@
     document.querySelectorAll(".admin-only").forEach(function (node) {
       node.classList.toggle("is-hidden", !admin);
     });
-    var deptPerms = ["incoming", "outgoing", "other", "internal", "minutes", "proposal", "report"];
+    var deptPerms = ["incoming", "outgoing"].concat(OTHER_GROUP_TYPES);
     deptPerms.forEach(function (perm) {
       var allowed = hasDepartmentPermission(perm);
       document.querySelectorAll(".dept-perm-" + perm).forEach(function (node) {
@@ -1575,7 +1593,7 @@
       if (view && view.type) {
         otherQuery.type = view.type;
       } else {
-        var allowedOtherTypes = ["other", "internal", "minutes", "proposal", "report"].filter(function (t) {
+        var allowedOtherTypes = OTHER_GROUP_TYPES.filter(function (t) {
           return hasDepartmentPermission(t);
         });
         if (hasDepartmentPermission("other")) {
@@ -1669,6 +1687,11 @@
       if (el("minutesCount")) el("minutesCount").textContent = stats.minutes || 0;
       if (el("proposalCount")) el("proposalCount").textContent = stats.proposal || 0;
       if (el("reportCount")) el("reportCount").textContent = stats.report || 0;
+      if (el("plansCount")) el("plansCount").textContent = stats.plans || 0;
+      if (el("billOfQuantitiesCount")) el("billOfQuantitiesCount").textContent = stats.billOfQuantities || 0;
+      if (el("finalHandoverCount")) el("finalHandoverCount").textContent = stats.finalHandover || 0;
+      if (el("costsCount")) el("costsCount").textContent = stats.costs || 0;
+      if (el("fieldVisitReportCount")) el("fieldVisitReportCount").textContent = stats.fieldVisitReport || 0;
       el("totalCount").textContent = stats.activeDocuments;
       el("monthCount").textContent = stats.thisMonth || 0;
     } catch (error) {
@@ -1681,6 +1704,11 @@
         if (el("minutesCount")) el("minutesCount").textContent = "0";
         if (el("proposalCount")) el("proposalCount").textContent = "0";
         if (el("reportCount")) el("reportCount").textContent = "0";
+        if (el("plansCount")) el("plansCount").textContent = "0";
+        if (el("billOfQuantitiesCount")) el("billOfQuantitiesCount").textContent = "0";
+        if (el("finalHandoverCount")) el("finalHandoverCount").textContent = "0";
+        if (el("costsCount")) el("costsCount").textContent = "0";
+        if (el("fieldVisitReportCount")) el("fieldVisitReportCount").textContent = "0";
         el("totalCount").textContent = "0";
         el("monthCount").textContent = "0";
       }
@@ -1816,7 +1844,7 @@
     if (!select) return;
     select.innerHTML = "";
     if (allowOtherSelector) {
-      var otherGroupTypes = ["other", "internal", "minutes", "proposal", "report"];
+      var otherGroupTypes = OTHER_GROUP_TYPES;
       var opts = otherGroupTypes
         .filter(function (t) { return hasDepartmentPermission(t) || t === type; })
         .map(function (t) {
@@ -1845,7 +1873,7 @@
     var isMinutes = type === "minutes";
     var isProposal = type === "proposal";
     var isReport = type === "report";
-    var isOtherGroup = isOther || isInternal || isOtherAttachments || isMinutes || isProposal || isReport;
+    var isOtherGroup = isOtherGroupType(type);
     var admin = isAdmin();
 
     if (isEdit) {
@@ -1864,6 +1892,16 @@
       el("formTitle").textContent = _t("create_proposal_title");
     } else if (isReport) {
       el("formTitle").textContent = _t("create_report_title");
+    } else if (type === "plans") {
+      el("formTitle").textContent = _t("create_plans_title");
+    } else if (type === "bill_of_quantities") {
+      el("formTitle").textContent = _t("create_bill_of_quantities_title");
+    } else if (type === "final_handover") {
+      el("formTitle").textContent = _t("create_final_handover_title");
+    } else if (type === "costs") {
+      el("formTitle").textContent = _t("create_costs_title");
+    } else if (type === "field_visit_report") {
+      el("formTitle").textContent = _t("create_field_visit_report_title");
     } else {
       el("formTitle").textContent = _t("create_other_title");
     }
@@ -1901,6 +1939,21 @@
     } else if (isReport) {
       dateText = _t("doc_date_report_label");
       titleText = _t("doc_title_report_label");
+    } else if (type === "plans") {
+      dateText = _t("doc_date_plans_label");
+      titleText = _t("doc_title_plans_label");
+    } else if (type === "bill_of_quantities") {
+      dateText = _t("doc_date_bill_of_quantities_label");
+      titleText = _t("doc_title_bill_of_quantities_label");
+    } else if (type === "final_handover") {
+      dateText = _t("doc_date_final_handover_label");
+      titleText = _t("doc_title_final_handover_label");
+    } else if (type === "costs") {
+      dateText = _t("doc_date_costs_label");
+      titleText = _t("doc_title_costs_label");
+    } else if (type === "field_visit_report") {
+      dateText = _t("doc_date_field_visit_report_label");
+      titleText = _t("doc_title_field_visit_report_label");
     }
 
     setFieldLabel(dateLabel, dateText);
@@ -2635,13 +2688,7 @@
     showFormError("documentFormError", "");
     var docType = el("documentType") ? el("documentType").value : state.documentType;
     var admin = isAdmin();
-    var isOtherGroup =
-      docType === "other" ||
-      docType === "internal" ||
-      docType === "other_attachments" ||
-      docType === "minutes" ||
-      docType === "proposal" ||
-      docType === "report";
+    var isOtherGroup = isOtherGroupType(docType);
     var dateVal = el("date").value.trim();
     if (!dateVal) {
       showFormError(
@@ -3402,12 +3449,7 @@
           fields.push([_t("col_modified_by") || "آخر تعديل بواسطة", doc.lastEditedByName || doc.updatedByName || "—"]);
         }
       } else {
-        var isOtherSimple =
-          doc.type === "other" ||
-          doc.type === "internal" ||
-          doc.type === "minutes" ||
-          doc.type === "proposal" ||
-          doc.type === "report";
+        var isOtherSimple = OTHER_GROUP_TYPES.indexOf(doc.type) !== -1;
         var subjectFieldLabel = _t("field_subject");
         var dateFieldLabel = _t("field_date");
         if (doc.type === "other" || doc.type === "other_attachments") {
@@ -3424,6 +3466,21 @@
         } else if (doc.type === "report") {
           subjectFieldLabel = _t("doc_title_report_label").replace(/\s*\*$/, "");
           dateFieldLabel = _t("doc_date_report_label").replace(/\s*\*$/, "");
+        } else if (doc.type === "plans") {
+          subjectFieldLabel = _t("doc_title_plans_label").replace(/\s*\*$/, "");
+          dateFieldLabel = _t("doc_date_plans_label").replace(/\s*\*$/, "");
+        } else if (doc.type === "bill_of_quantities") {
+          subjectFieldLabel = _t("doc_title_bill_of_quantities_label").replace(/\s*\*$/, "");
+          dateFieldLabel = _t("doc_date_bill_of_quantities_label").replace(/\s*\*$/, "");
+        } else if (doc.type === "final_handover") {
+          subjectFieldLabel = _t("doc_title_final_handover_label").replace(/\s*\*$/, "");
+          dateFieldLabel = _t("doc_date_final_handover_label").replace(/\s*\*$/, "");
+        } else if (doc.type === "costs") {
+          subjectFieldLabel = _t("doc_title_costs_label").replace(/\s*\*$/, "");
+          dateFieldLabel = _t("doc_date_costs_label").replace(/\s*\*$/, "");
+        } else if (doc.type === "field_visit_report") {
+          subjectFieldLabel = _t("doc_title_field_visit_report_label").replace(/\s*\*$/, "");
+          dateFieldLabel = _t("doc_date_field_visit_report_label").replace(/\s*\*$/, "");
         }
         fields = [];
         if (!isOtherSimple || doc.reference) {
@@ -7260,7 +7317,7 @@
     });
     if (el("addOtherButton")) {
       el("addOtherButton").addEventListener("click", function () {
-        var allowedOther = ["other", "internal", "minutes", "proposal", "report"].filter(function (t) {
+        var allowedOther = OTHER_GROUP_TYPES.filter(function (t) {
           return hasDepartmentPermission(t);
         });
         openDocumentForm("create", null, allowedOther[0] || "other", true);

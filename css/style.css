@@ -3670,9 +3670,15 @@ input.input-locked {
   gap: 8px;
 }
 
-/* بطاقات الإضافة السريعة في صفحة مراسلات أخرى */
+/* بطاقات الإضافة السريعة في صفحة مستندات أخرى */
 .stats-other {
   margin-bottom: 20px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+@media (max-width: 1200px) {
+  .stats-other {
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  }
 }
 
 /* نافذة تفاصيل الإحصائيات السنوية والشهرية */
