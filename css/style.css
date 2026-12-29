@@ -4231,13 +4231,26 @@ input.input-locked {
 }
 
 /* خيار البريد الإلكتروني أسفل الرقم الإشاري */
-.ref-email-checkbox {
-  margin-top: 6px;
-  font-size: 13px;
-  color: var(--text);
+#documentForm label.ref-email-checkbox {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  justify-content: flex-start;
+  gap: 10px;
+  margin: 8px 0 2px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+  width: auto;
+}
+#documentForm label.ref-email-checkbox input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  padding: 0;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: var(--primary, #c8102e);
   cursor: pointer;
 }
 #reference.is-email-locked {
@@ -4286,12 +4299,26 @@ input.input-locked {
   justify-content: space-between;
   gap: 8px;
 }
-.broadcast-dept-check {
+.stacked-form label.broadcast-dept-check {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  justify-content: flex-start;
+  gap: 10px;
+  margin: 0;
   font-weight: 600;
-  font-size: 13.5px;
+  font-size: 14px;
+  color: var(--text);
+  cursor: pointer;
+  width: auto;
+}
+.stacked-form label.broadcast-dept-check input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  padding: 0;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: var(--primary, #c8102e);
   cursor: pointer;
 }
 .broadcast-dept-mode {
@@ -4335,23 +4362,40 @@ input.input-locked {
 .broadcast-user-picker-toolbar select {
   min-width: 160px;
 }
-.broadcast-user-item {
+.stacked-form label.broadcast-user-item {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  padding: 5px 8px;
+  justify-content: flex-start;
+  gap: 10px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text);
+  padding: 7px 10px;
   border-radius: 6px;
   border: 1px solid transparent;
   cursor: pointer;
+  width: 100%;
+  box-sizing: border-box;
 }
-.broadcast-user-item:hover {
+.stacked-form label.broadcast-user-item input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  padding: 0;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: var(--primary, #c8102e);
+  cursor: pointer;
+}
+.stacked-form label.broadcast-user-item:hover {
   background: var(--surface);
   border-color: var(--border);
 }
-.broadcast-user-item small {
+.stacked-form label.broadcast-user-item small {
   color: var(--muted);
   margin-inline-start: auto;
+  font-size: 12px;
 }
 .broadcast-target-summary {
   margin-top: 10px;
@@ -4361,13 +4405,26 @@ input.input-locked {
   font-weight: 600;
   color: var(--muted);
 }
-.broadcast-popup-toggle {
-  margin-top: 6px;
+.stacked-form label.broadcast-popup-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-size: 13.5px;
+  justify-content: flex-start;
+  gap: 10px;
+  margin: 12px 0 6px;
+  font-size: 14px;
   font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+  width: auto;
+}
+.stacked-form label.broadcast-popup-toggle input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  padding: 0;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: var(--primary, #c8102e);
   cursor: pointer;
 }
 .broadcast-popup-badge {
