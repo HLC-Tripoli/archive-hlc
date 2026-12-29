@@ -723,31 +723,29 @@ test('additional document types (other, minutes, proposal, report) allow optiona
   assert.ok(returnedTypes.has('costs'));
   assert.ok(returnedTypes.has('field_visit_report'));
 
-  // التحقق من ظهور العدادات الخمسة الجديدة في إحصائيات لوحة التحكم
+  assert.ok(returnedTypes.has('minutes'));
+  assert.ok(returnedTypes.has('proposal'));
+  assert.ok(returnedTypes.has('report'));
+
+  // التحقق من إحصاءات لوحة المعلومات للأنواع الخمسة الجديدة والنوع الداخلي ضمن مستندات أخرى
   const statsRes = await apiRequest(context.app, employeeClient, 'GET', '/stats/dashboard');
   assert.equal(statsRes.statusCode, 200);
-  const statsBody = statsRes.json() as {
+  const dashStats = statsRes.json() as {
+    other: number;
+    internal: number;
     plans: number;
     billOfQuantities: number;
     finalHandover: number;
     costs: number;
     fieldVisitReport: number;
   };
-  assert.equal(statsBody.plans, 1);
-  assert.equal(statsBody.billOfQuantities, 1);
-  assert.equal(statsBody.finalHandover, 1);
-  assert.equal(statsBody.costs, 1);
-  assert.equal(statsBody.fieldVisitReport, 1);
-  assert.ok(returnedTypes.has('minutes'));
-  assert.ok(returnedTypes.has('proposal'));
-  assert.ok(returnedTypes.has('report'));
-
-  // التحقق من إحصاءات لوحة المعلومات للنوع الداخلي ضمن مستندات أخرى
-  const statsRes = await apiRequest(context.app, employeeClient, 'GET', '/stats/dashboard');
-  assert.equal(statsRes.statusCode, 200);
-  const dashStats = statsRes.json() as { other: number; internal: number };
   assert.ok(dashStats.internal >= 1);
   assert.ok(dashStats.other >= dashStats.internal);
+  assert.equal(dashStats.plans, 1);
+  assert.equal(dashStats.billOfQuantities, 1);
+  assert.equal(dashStats.finalHandover, 1);
+  assert.equal(dashStats.costs, 1);
+  assert.equal(dashStats.fieldVisitReport, 1);
 
   // التحقق من البحث في حقل الملاحظات (notes)
   const searchRes = await apiRequest(
