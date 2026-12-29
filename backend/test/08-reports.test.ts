@@ -59,7 +59,12 @@ async function seed(): Promise<void> {
   ];
   for (const document of employeeDocuments) {
     const response = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
-      payload: { title: `معاملة ${document.reference}`, departmentId, ...document },
+      payload: {
+        title: `معاملة ${document.reference}`,
+        sequenceNumber: `SQ-${document.reference}`,
+        departmentId,
+        ...document,
+      },
     });
     assert.equal(response.statusCode, 201, response.body);
   }

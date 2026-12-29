@@ -245,6 +245,13 @@
     broadcasts: [],
     broadcastsFilter: { q: "", page: 1, pageSize: 10 },
     broadcastsTotal: 0,
+    broadcastTargets: { departments: [], users: [] },
+    broadcastDeptModes: {},
+    broadcastSelectedUserIds: new Set(),
+    broadcastUserSearch: "",
+    broadcastUserDeptFilter: "",
+    pendingPopupNotifications: [],
+    activePopupNotificationId: null,
     scannedPages: [],
     activeTicketId: null,
     tickets: [],
@@ -595,8 +602,49 @@
     }
   }
 
+  var EMAIL_REFERENCE_VALUE = "البريد الإلكتروني";
+
+  function getSelectedDocumentYear() {
+    var dateInput = el("date");
+    var raw = dateInput ? String(dateInput.value || "").trim() : "";
+    var isoMatch = raw.match(/^(\d{4})-\d{2}-\d{2}$/);
+    if (isoMatch) return parseInt(isoMatch[1], 10);
+    var dmyMatch = raw.match(/^\d{1,2}\/\d{1,2}\/(\d{4})$/);
+    if (dmyMatch) return parseInt(dmyMatch[1], 10);
+    return new Date().getFullYear();
+  }
+
+  function applyReferenceEmailState(isEmail, options) {
+    var refInput = el("reference");
+    var cb = el("referenceIsEmail");
+    if (cb) cb.checked = Boolean(isEmail);
+    if (!refInput) return;
+    if (isEmail) {
+      refInput.value = EMAIL_REFERENCE_VALUE;
+      refInput.readOnly = true;
+      refInput.classList.add("is-email-locked");
+      hideReferenceSuggestions();
+      hideReferenceWarning();
+    } else {
+      refInput.readOnly = false;
+      refInput.classList.remove("is-email-locked");
+      if (options && options.clearIfEmail && refInput.value.trim() === EMAIL_REFERENCE_VALUE) {
+        refInput.value = "";
+      }
+      if (options && options.focus) {
+        refInput.focus();
+      }
+    }
+  }
+
   var referenceHintSeq = 0;
   async function lookupReferenceHints(rawValue) {
+    var cb = el("referenceIsEmail");
+    if (cb && cb.checked) {
+      hideReferenceSuggestions();
+      hideReferenceWarning();
+      return;
+    }
     var val = String(rawValue || "").trim();
     var docType = el("documentType") ? el("documentType").value : state.documentType;
     var isOtherGroup = docType === "other" || docType === "internal" || docType === "other_attachments" || docType === "minutes" || docType === "proposal" || docType === "report";
@@ -609,7 +657,8 @@
     try {
       var data = await api.get("/documents/reference-hints", {
         q: val,
-        excludeId: state.editingDocumentId || undefined
+        excludeId: state.editingDocumentId || undefined,
+        year: getSelectedDocumentYear()
       });
       if (seq !== referenceHintSeq) return;
       var hints = Array.isArray(data && data.hints) ? data.hints : [];
@@ -1863,6 +1912,7 @@
     if (isOtherGroup) {
       setFieldLabel(refLabel, _t("doc_ref_label_optional"));
       el("reference").removeAttribute("required");
+      applyReferenceEmailState(false);
     } else if (admin) {
       setFieldLabel(refLabel, _t("doc_ref_label_optional"));
       el("reference").removeAttribute("required");
@@ -1873,6 +1923,16 @@
       el("reference").placeholder = isOutgoing
         ? (window.I18N && window.I18N.getLanguage() === "en" ? "e.g. 2026/OUT/001" : "مثال: 2026/ص/001")
         : (window.I18N && window.I18N.getLanguage() === "en" ? "e.g. 2026/IN/001" : "مثال: 2026/و/001");
+    }
+
+    // رقم التسلسل إلزامي في الوارد والصادر للمستخدم العادي فقط؛ المدير بلا قيود
+    var seqLabel = document.querySelector('label[for="sequenceNumber"]');
+    if (!isOtherGroup && !admin) {
+      setFieldLabel(seqLabel, _t("doc_seq_label_required"));
+      if (el("sequenceNumber")) el("sequenceNumber").setAttribute("required", "required");
+    } else {
+      setFieldLabel(seqLabel, _t("doc_seq_label"));
+      if (el("sequenceNumber")) el("sequenceNumber").removeAttribute("required");
     }
 
     // المرفقات إلزامية للمستخدم العادي فقط؛ المدير بلا قيود
@@ -2090,7 +2150,9 @@
     await loadDepartmentsForSelects();
 
     updateDocumentFormLabels(state.documentType, Boolean(doc));
-    el("reference").value = doc ? (doc.reference || "") : "";
+    var existingRef = doc ? (doc.reference || "") : "";
+    el("reference").value = existingRef;
+    applyReferenceEmailState(existingRef.trim() === EMAIL_REFERENCE_VALUE);
     el("sequenceNumber").value = doc && doc.sequenceNumber ? doc.sequenceNumber : "";
     el("title").value = doc ? (doc.title || "") : "";
     el("date").value = doc ? (doc.date || "") : todayString();
@@ -2589,6 +2651,7 @@
       return;
     }
     var refVal = isOtherGroup ? "" : el("reference").value.trim();
+    var seqVal = isOtherGroup ? "" : (el("sequenceNumber") ? el("sequenceNumber").value.trim() : "");
     var titleVal = el("title").value.trim();
     var notesVal = el("notes").value.trim();
     if (!titleVal) {
@@ -2602,6 +2665,11 @@
         "الرقم الإشاري وموضوع الرسالة حقول مطلوبة."
       );
       el("reference").focus();
+      return;
+    }
+    if (!admin && !isOtherGroup && !seqVal) {
+      showFormError("documentFormError", _t("missing_seq_error"));
+      if (el("sequenceNumber")) el("sequenceNumber").focus();
       return;
     }
     if (!admin && isOtherGroup && !notesVal) {
@@ -2669,13 +2737,16 @@
     setBusy(button, true, createMode && queued ? "جارٍ الحفظ ورفع المرفقات…" : "جارٍ الحفظ…");
     try {
       if (!createMode) {
-        await api.patch("/documents/" + state.editingDocumentId, payload);
+        var editedId = state.editingDocumentId;
+        await api.patch("/documents/" + editedId, payload);
         if (state.pendingFiles.length) {
-          await uploadPendingEntries(state.editingDocumentId);
+          await uploadPendingEntries(editedId);
         } else {
           toast("تم تحديث المراسلة.");
         }
+        state.editingDocumentId = null;
         refreshDocumentsAndStats();
+        await openDocumentDetail(editedId);
       } else {
         var created = await api.post("/documents", payload);
         var newDocumentId =
@@ -2838,8 +2909,13 @@
 
   async function restoreDocumentEditAction(documentId, auditId, target) {
     if (!isAdmin() && !hasPermission("edit")) return;
-    var mode = target === "after" ? "after" : "before";
-    var promptKey = mode === "after" ? "confirm_restore_edit_after" : "confirm_restore_edit_before";
+    var mode = target === "point" ? "point" : target === "after" ? "after" : "before";
+    var promptKey =
+      mode === "point"
+        ? "confirm_restore_edit_point"
+        : mode === "after"
+          ? "confirm_restore_edit_after"
+          : "confirm_restore_edit_before";
     var confirmed = await confirmDialog(_t(promptKey));
     if (!confirmed) return;
     try {
@@ -2850,7 +2926,7 @@
       if (res && res.status === "no_change") {
         toast(_t("edit_restore_no_change"), "info");
       } else {
-        toast(_t("edit_restored_success"));
+        toast(_t(mode === "point" ? "edit_restored_point_success" : "edit_restored_success"));
       }
       if (state.detailDocumentId === documentId) {
         await openDocumentDetail(documentId, { activeTab: "history" });
@@ -3089,20 +3165,24 @@
     }
   }
 
-  function renderHistoryEventActions(ev, documentId, docDeleted) {
+  function renderHistoryEventActions(ev, documentId, docDeleted, index) {
     if (docDeleted) return "";
     if (!isAdmin() && !hasPermission("edit")) return "";
-    var isEditableEvent = ev.action === "document.updated" || ev.action === "document.edit_restored";
-    var hasChanges = ev && ev.details && Array.isArray(ev.details.changes) && ev.details.changes.length > 0;
-    if (!isEditableEvent || !hasChanges) return "";
+    // أحدث بطاقة (index === 0) لا تعرض زر استعادة؛ كل البطاقات الأقدم منها تعرض "استعادة إلى هذه النقطة".
+    if (index === 0) return "";
+    var isPointEvent =
+      ev.action === "document.created" ||
+      ev.action === "document.updated" ||
+      ev.action === "document.edit_restored";
+    if (!isPointEvent) return "";
     return (
       '<div class="history-event-actions">' +
-      '<button type="button" class="small-button secondary-button" data-history-action="restore-edit" data-target="before" data-audit-id="' +
+      '<button type="button" class="small-button secondary-button" data-history-action="restore-edit" data-target="point" data-audit-id="' +
       escapeHTML(String(ev.id)) +
       '" data-doc-id="' +
       escapeHTML(String(documentId)) +
       '">' +
-      escapeHTML(_t("restore_edit_before")) +
+      escapeHTML(_t("restore_edit_point")) +
       "</button>" +
       "</div>"
     );
@@ -3200,7 +3280,7 @@
     var eventsHtml = events.length
       ? '<div class="history-timeline">' +
         events
-          .map(function (ev) {
+          .map(function (ev, idx) {
             var actor = ev.actorDisplayName || ev.actorUsername || "—";
             var hasMergedFiles = Array.isArray(ev._mergedFiles) && ev._mergedFiles.length > 0;
             var actionTitle = hasMergedFiles
@@ -3219,7 +3299,7 @@
               escapeHTML(actor) +
               "</span></div>" +
               detailsHtml +
-              renderHistoryEventActions(ev, documentId, docDeleted) +
+              renderHistoryEventActions(ev, documentId, docDeleted, idx) +
               "</div>"
             );
           })
@@ -5495,7 +5575,99 @@
   function getBroadcastAudienceLabel(audience) {
     if (audience === "employees") return _t("broadcast_audience_employees");
     if (audience === "admins") return _t("broadcast_audience_admins");
+    if (audience === "departments") return _t("broadcast_audience_departments");
+    if (audience === "users") return _t("broadcast_audience_users");
     return _t("broadcast_audience_all");
+  }
+
+  function showAnnouncementPopupItem(item, totalPending) {
+    var modal = el("announcementPopupModal");
+    if (!modal || !item) return;
+    state.activePopupNotificationId = item.id;
+    if (el("announcementPopupTitle")) {
+      el("announcementPopupTitle").textContent = item.title || _t("announcement_popup_badge");
+    }
+    var metaParts = [];
+    if (item.actorName) {
+      metaParts.push("<span>" + escapeHTML(_t("notif_sent_by", { name: item.actorName })) + "</span>");
+    }
+    if (item.metadata && item.metadata.audience) {
+      metaParts.push('<span class="broadcast-audience-badge">' + escapeHTML(getBroadcastAudienceLabel(item.metadata.audience)) + "</span>");
+    }
+    if (item.createdAt) {
+      metaParts.push("<span>" + escapeHTML(formatDateTime(item.createdAt)) + "</span>");
+    }
+    if (el("announcementPopupMeta")) {
+      el("announcementPopupMeta").innerHTML = metaParts.join("");
+      el("announcementPopupMeta").hidden = metaParts.length === 0;
+    }
+    if (el("announcementPopupBody")) {
+      el("announcementPopupBody").textContent = item.body || "";
+    }
+    var counter = el("announcementPopupCounter");
+    if (counter) {
+      if (totalPending > 1) {
+        counter.textContent = _t("announcement_counter", { current: 1, total: totalPending });
+        counter.hidden = false;
+      } else {
+        counter.hidden = true;
+      }
+    }
+    showModal("announcementPopupModal");
+  }
+
+  function maybeShowNextAnnouncementPopup() {
+    if (!state.user) return;
+    var modal = el("announcementPopupModal");
+    if (!modal) return;
+    var queue = Array.isArray(state.pendingPopupNotifications) ? state.pendingPopupNotifications : [];
+    if (!queue.length) {
+      state.activePopupNotificationId = null;
+      return;
+    }
+    if (modal.classList.contains("show") && state.activePopupNotificationId) {
+      return;
+    }
+    showAnnouncementPopupItem(queue[0], queue.length);
+  }
+
+  async function dismissActiveAnnouncementPopup() {
+    var activeId = state.activePopupNotificationId;
+    if (!activeId) {
+      hideModal("announcementPopupModal");
+      return;
+    }
+    var btn = el("announcementPopupDismissBtn");
+    if (btn) btn.disabled = true;
+    try {
+      var res = await api.post("/notifications/" + encodeURIComponent(activeId) + "/dismiss-popup");
+      state.pendingPopupNotifications = (state.pendingPopupNotifications || []).filter(function (n) {
+        return n.id !== activeId;
+      });
+      state.notifications = (state.notifications || []).map(function (n) {
+        return n.id === activeId ? Object.assign({}, n, { isRead: true }) : n;
+      });
+      if (res && typeof res.unreadCount === "number") {
+        state.unreadNotificationsCount = res.unreadCount;
+      }
+      var badge = el("notificationsBadge");
+      if (badge) {
+        if (state.unreadNotificationsCount > 0) {
+          badge.textContent = state.unreadNotificationsCount > 99 ? "99+" : state.unreadNotificationsCount;
+          badge.classList.remove("is-hidden");
+        } else {
+          badge.classList.add("is-hidden");
+        }
+      }
+      renderNotificationsDropdown();
+      state.activePopupNotificationId = null;
+      hideModal("announcementPopupModal");
+      maybeShowNextAnnouncementPopup();
+    } catch (err) {
+      toast(errorMessage(err), "error");
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   }
 
   function openNotificationViewModal(opts) {
@@ -5585,6 +5757,7 @@
       var unreadCount = typeof res.unreadCount === "number" ? res.unreadCount : 0;
       state.unreadNotificationsCount = unreadCount;
       state.notifications = newItems;
+      state.pendingPopupNotifications = Array.isArray(res.pendingPopups) ? res.pendingPopups : [];
 
       // Update Bell Badge
       var badge = el("notificationsBadge");
@@ -5615,6 +5788,7 @@
       });
 
       renderNotificationsDropdown();
+      maybeShowNextAnnouncementPopup();
     } catch (e) {
       /* ignore network poll errors */
     }
@@ -5771,6 +5945,189 @@
     if (bar) bar.hidden = size === 0;
   }
 
+  function collectBroadcastTargetSelection() {
+    var audience = el("broadcastAudience") ? el("broadcastAudience").value : "all";
+    var departmentIds = [];
+    var userIds = [];
+    if (audience === "departments") {
+      Object.keys(state.broadcastDeptModes || {}).forEach(function (deptId) {
+        if (state.broadcastDeptModes[deptId] === "all") {
+          departmentIds.push(deptId);
+        }
+      });
+      state.broadcastSelectedUserIds.forEach(function (uid) {
+        userIds.push(uid);
+      });
+    } else if (audience === "users") {
+      state.broadcastSelectedUserIds.forEach(function (uid) {
+        userIds.push(uid);
+      });
+    }
+    return {
+      audience: audience,
+      departmentIds: departmentIds,
+      userIds: userIds
+    };
+  }
+
+  function updateBroadcastTargetSummary() {
+    var summaryEl = el("broadcastTargetSummary");
+    if (!summaryEl) return;
+    var sel = collectBroadcastTargetSelection();
+    if (sel.audience !== "departments" && sel.audience !== "users") {
+      summaryEl.textContent = "";
+      return;
+    }
+    var users = (state.broadcastTargets && state.broadcastTargets.users) || [];
+    var deptSet = new Set(sel.departmentIds);
+    var userSet = new Set(sel.userIds);
+    var matchedCount = 0;
+    users.forEach(function (u) {
+      if (userSet.has(u.id) || (u.departmentId && deptSet.has(u.departmentId))) {
+        matchedCount += 1;
+      }
+    });
+    summaryEl.textContent = _t("broadcast_target_summary", { count: matchedCount });
+  }
+
+  function renderBroadcastTargetPicker() {
+    var picker = el("broadcastTargetPicker");
+    var deptWrap = el("broadcastDeptPickerWrap");
+    var userWrap = el("broadcastUserPickerWrap");
+    var audienceEl = el("broadcastAudience");
+    if (!picker || !audienceEl) return;
+    var audience = audienceEl.value;
+    var showDept = audience === "departments";
+    var showUsers = audience === "users";
+    picker.hidden = !showDept && !showUsers;
+    if (deptWrap) deptWrap.hidden = !showDept;
+    if (userWrap) userWrap.hidden = !showUsers;
+
+    var depts = (state.broadcastTargets && state.broadcastTargets.departments) || [];
+    var users = (state.broadcastTargets && state.broadcastTargets.users) || [];
+
+    if (showDept && el("broadcastDeptPickerList")) {
+      if (!depts.length) {
+        el("broadcastDeptPickerList").innerHTML = '<div class="empty">' + escapeHTML(_t("broadcast_no_targets_found")) + "</div>";
+      } else {
+        el("broadcastDeptPickerList").innerHTML = depts
+          .map(function (dept) {
+            var mode = state.broadcastDeptModes[dept.id] || "";
+            var isChecked = mode === "all" || mode === "specific";
+            var deptUsers = users.filter(function (u) {
+              return u.departmentId === dept.id;
+            });
+            var usersHtml = "";
+            if (mode === "specific") {
+              usersHtml = deptUsers.length
+                ? '<div class="broadcast-dept-users">' +
+                  deptUsers
+                    .map(function (u) {
+                      var checked = state.broadcastSelectedUserIds.has(u.id) ? " checked" : "";
+                      return (
+                        '<label class="broadcast-user-item">' +
+                        '<input type="checkbox" data-broadcast-user-check="' + escapeHTML(u.id) + '"' + checked + " />" +
+                        "<span>" + escapeHTML(u.displayName) + "</span>" +
+                        "</label>"
+                      );
+                    })
+                    .join("") +
+                  "</div>"
+                : '<div class="broadcast-dept-users"><small>' + escapeHTML(_t("broadcast_no_targets_found")) + "</small></div>";
+            }
+            return (
+              '<div class="broadcast-dept-card">' +
+              '<div class="broadcast-dept-card-head">' +
+              '<label class="broadcast-dept-check">' +
+              '<input type="checkbox" data-broadcast-dept-check="' + escapeHTML(dept.id) + '"' + (isChecked ? " checked" : "") + " />" +
+              "<span>" + escapeHTML(dept.name) + " (" + deptUsers.length + ")</span>" +
+              "</label>" +
+              (isChecked
+                ? '<div class="broadcast-dept-mode">' +
+                  '<button type="button" class="broadcast-dept-mode-btn' + (mode === "all" ? " active" : "") + '" data-broadcast-dept-mode="all" data-dept-id="' + escapeHTML(dept.id) + '">' + escapeHTML(_t("broadcast_dept_mode_all")) + "</button>" +
+                  '<button type="button" class="broadcast-dept-mode-btn' + (mode === "specific" ? " active" : "") + '" data-broadcast-dept-mode="specific" data-dept-id="' + escapeHTML(dept.id) + '">' + escapeHTML(_t("broadcast_dept_mode_specific")) + "</button>" +
+                  "</div>"
+                : "") +
+              "</div>" +
+              usersHtml +
+              "</div>"
+            );
+          })
+          .join("");
+      }
+    }
+
+    if (showUsers && el("broadcastUserPickerList")) {
+      var deptFilterSelect = el("broadcastUserPickerDeptFilter");
+      if (deptFilterSelect) {
+        var prevDept = state.broadcastUserDeptFilter || "";
+        deptFilterSelect.innerHTML =
+          '<option value="">' + escapeHTML(_t("all_departments")) + "</option>" +
+          depts
+            .map(function (d) {
+              return '<option value="' + escapeHTML(d.id) + '">' + escapeHTML(d.name) + "</option>";
+            })
+            .join("");
+        deptFilterSelect.value = prevDept;
+      }
+      var search = (state.broadcastUserSearch || "").trim().toLowerCase();
+      var deptFilter = state.broadcastUserDeptFilter || "";
+      var filtered = users.filter(function (u) {
+        if (deptFilter && u.departmentId !== deptFilter) return false;
+        if (search) {
+          var hay = ((u.displayName || "") + " " + (u.username || "") + " " + (u.departmentName || "")).toLowerCase();
+          if (hay.indexOf(search) === -1) return false;
+        }
+        return true;
+      });
+      el("broadcastUserPickerList").innerHTML = filtered.length
+        ? filtered
+            .map(function (u) {
+              var checked = state.broadcastSelectedUserIds.has(u.id) ? " checked" : "";
+              return (
+                '<label class="broadcast-user-item">' +
+                '<input type="checkbox" data-broadcast-user-check="' + escapeHTML(u.id) + '"' + checked + " />" +
+                "<span>" + escapeHTML(u.displayName) + "</span>" +
+                "<small>" + escapeHTML(u.departmentName || "—") + "</small>" +
+                "</label>"
+              );
+            })
+            .join("")
+        : '<div class="empty">' + escapeHTML(_t("broadcast_no_targets_found")) + "</div>";
+    }
+
+    updateBroadcastTargetSummary();
+  }
+
+  async function loadBroadcastTargets() {
+    if (!isAdmin() || !el("broadcastAudience")) return;
+    try {
+      var res = await api.get("/notifications/broadcast-targets");
+      state.broadcastTargets = {
+        departments: Array.isArray(res && res.departments) ? res.departments : [],
+        users: Array.isArray(res && res.users) ? res.users : []
+      };
+      renderBroadcastTargetPicker();
+    } catch (_) {
+      /* ignore target fetch error */
+    }
+  }
+
+  function formatBroadcastTargetDetail(item) {
+    var parts = [];
+    if (Array.isArray(item.targetDepartmentNames) && item.targetDepartmentNames.length) {
+      parts.push(item.targetDepartmentNames.join("، "));
+    }
+    if (Array.isArray(item.targetUserNames) && item.targetUserNames.length) {
+      var shown = item.targetUserNames.slice(0, 3).join("، ");
+      if (item.targetUserNames.length > 3) {
+        shown += " (+" + (item.targetUserNames.length - 3) + ")";
+      }
+      parts.push(shown);
+    }
+    return parts.join(" — ");
+  }
+
   function renderBroadcastHistory() {
     var container = el("broadcastsTable");
     var pager = el("broadcastsPager");
@@ -5791,11 +6148,17 @@
     var rowsHtml = items
       .map(function (item) {
         var checked = state.selectedBroadcastIds.has(item.id) ? " checked" : "";
+        var popupBadge = item.isPopup
+          ? '<span class="broadcast-popup-badge">📢 ' + escapeHTML(_t("broadcast_popup_badge")) + "</span>"
+          : "";
+        var targetDetail = formatBroadcastTargetDetail(item);
         return (
           "<tr>" +
           '<td class="col-select"><input type="checkbox" class="broadcast-select-checkbox" data-id="' + escapeHTML(item.id) + '" aria-label="select"' + checked + " /></td>" +
-          "<td><strong>" + escapeHTML(item.title) + "</strong></td>" +
-          '<td><span class="broadcast-audience-badge">' + escapeHTML(getBroadcastAudienceLabel(item.audience)) + "</span></td>" +
+          "<td><strong>" + escapeHTML(item.title) + "</strong>" + popupBadge + "</td>" +
+          '<td><span class="broadcast-audience-badge">' + escapeHTML(getBroadcastAudienceLabel(item.audience)) + "</span>" +
+          (targetDetail ? '<span class="broadcast-target-detail">' + escapeHTML(targetDetail) + "</span>" : "") +
+          "</td>" +
           "<td>" + escapeHTML(String(item.recipientCount || 0)) + "</td>" +
           "<td>" + escapeHTML(item.sentByName || "—") + "</td>" +
           "<td>" + escapeHTML(formatDateTime(item.createdAt)) + "</td>" +
@@ -5835,6 +6198,7 @@
 
   async function loadBroadcastHistory() {
     if (!isAdmin() || !el("broadcastsTable")) return;
+    loadBroadcastTargets();
     try {
       var f = state.broadcastsFilter;
       var res = await api.get("/notifications/broadcasts", {
@@ -5854,11 +6218,17 @@
     event.preventDefault();
     if (!isAdmin()) return;
     showFormError("broadcastFormError", "");
-    var audience = el("broadcastAudience").value;
+    var sel = collectBroadcastTargetSelection();
+    var audience = sel.audience;
     var title = el("broadcastTitle").value.trim();
     var body = el("broadcastBody").value.trim();
+    var isPopup = Boolean(el("broadcastIsPopup") && el("broadcastIsPopup").checked);
     if (!title || !body) {
       showFormError("broadcastFormError", "عنوان الإشعار ونص الرسالة مطلوبان.");
+      return;
+    }
+    if ((audience === "departments" || audience === "users") && !sel.departmentIds.length && !sel.userIds.length) {
+      showFormError("broadcastFormError", _t("broadcast_target_required"));
       return;
     }
     var btn = el("sendBroadcastBtn");
@@ -5867,10 +6237,17 @@
       var created = await api.post("/notifications/broadcasts", {
         audience: audience,
         title: title,
-        body: body
+        body: body,
+        isPopup: isPopup,
+        departmentIds: sel.departmentIds,
+        userIds: sel.userIds
       });
       el("broadcastTitle").value = "";
       el("broadcastBody").value = "";
+      if (el("broadcastIsPopup")) el("broadcastIsPopup").checked = false;
+      state.broadcastDeptModes = {};
+      state.broadcastSelectedUserIds.clear();
+      renderBroadcastTargetPicker();
       if (created.recipientCount > 0) {
         toast(_t("broadcast_sent_toast", { count: created.recipientCount }));
       } else {
@@ -5888,6 +6265,100 @@
   function initBroadcastAdminPanel() {
     var form = el("broadcastForm");
     if (form) form.addEventListener("submit", submitBroadcastForm);
+
+    var audienceEl = el("broadcastAudience");
+    if (audienceEl) {
+      audienceEl.addEventListener("change", function () {
+        if (!state.broadcastTargets.departments.length && !state.broadcastTargets.users.length) {
+          loadBroadcastTargets();
+        }
+        renderBroadcastTargetPicker();
+      });
+    }
+
+    var deptListEl = el("broadcastDeptPickerList");
+    if (deptListEl) {
+      deptListEl.addEventListener("change", function (event) {
+        var deptCheck = event.target.closest("[data-broadcast-dept-check]");
+        if (deptCheck) {
+          var deptId = deptCheck.dataset.broadcastDeptCheck;
+          if (deptCheck.checked) {
+            state.broadcastDeptModes[deptId] = "all";
+          } else {
+            delete state.broadcastDeptModes[deptId];
+            ((state.broadcastTargets && state.broadcastTargets.users) || []).forEach(function (u) {
+              if (u.departmentId === deptId) state.broadcastSelectedUserIds.delete(u.id);
+            });
+          }
+          renderBroadcastTargetPicker();
+          return;
+        }
+        var userCheck = event.target.closest("[data-broadcast-user-check]");
+        if (userCheck) {
+          var uid = userCheck.dataset.broadcastUserCheck;
+          if (userCheck.checked) state.broadcastSelectedUserIds.add(uid);
+          else state.broadcastSelectedUserIds.delete(uid);
+          updateBroadcastTargetSummary();
+        }
+      });
+      deptListEl.addEventListener("click", function (event) {
+        var modeBtn = event.target.closest("[data-broadcast-dept-mode]");
+        if (!modeBtn) return;
+        var deptId = modeBtn.dataset.deptId;
+        var nextMode = modeBtn.dataset.broadcastDeptMode;
+        state.broadcastDeptModes[deptId] = nextMode;
+        if (nextMode === "all") {
+          ((state.broadcastTargets && state.broadcastTargets.users) || []).forEach(function (u) {
+            if (u.departmentId === deptId) state.broadcastSelectedUserIds.delete(u.id);
+          });
+        }
+        renderBroadcastTargetPicker();
+      });
+    }
+
+    var userListEl = el("broadcastUserPickerList");
+    if (userListEl) {
+      userListEl.addEventListener("change", function (event) {
+        var userCheck = event.target.closest("[data-broadcast-user-check]");
+        if (!userCheck) return;
+        var uid = userCheck.dataset.broadcastUserCheck;
+        if (userCheck.checked) state.broadcastSelectedUserIds.add(uid);
+        else state.broadcastSelectedUserIds.delete(uid);
+        updateBroadcastTargetSummary();
+      });
+    }
+
+    if (el("broadcastUserPickerSearch")) {
+      el("broadcastUserPickerSearch").addEventListener("input", function (event) {
+        state.broadcastUserSearch = event.target.value || "";
+        renderBroadcastTargetPicker();
+      });
+    }
+    if (el("broadcastUserPickerDeptFilter")) {
+      el("broadcastUserPickerDeptFilter").addEventListener("change", function (event) {
+        state.broadcastUserDeptFilter = event.target.value || "";
+        renderBroadcastTargetPicker();
+      });
+    }
+    if (el("broadcastClearTargetsBtn")) {
+      el("broadcastClearTargetsBtn").addEventListener("click", function () {
+        state.broadcastDeptModes = {};
+        state.broadcastSelectedUserIds.clear();
+        renderBroadcastTargetPicker();
+      });
+    }
+    if (el("broadcastClearUsersBtn")) {
+      el("broadcastClearUsersBtn").addEventListener("click", function () {
+        state.broadcastSelectedUserIds.clear();
+        renderBroadcastTargetPicker();
+      });
+    }
+
+    if (el("announcementPopupDismissBtn")) {
+      el("announcementPopupDismissBtn").addEventListener("click", function () {
+        dismissActiveAnnouncementPopup();
+      });
+    }
 
     var refreshBtn = el("broadcastHistoryRefreshBtn");
     if (refreshBtn) {
@@ -6425,6 +6896,18 @@
       );
       el("reference").addEventListener("focus", function () {
         if (el("reference").value.trim()) lookupReferenceHints(el("reference").value);
+      });
+    }
+    if (el("referenceIsEmail")) {
+      el("referenceIsEmail").addEventListener("change", function () {
+        applyReferenceEmailState(el("referenceIsEmail").checked, { clearIfEmail: true, focus: !el("referenceIsEmail").checked });
+      });
+    }
+    if (el("date")) {
+      el("date").addEventListener("change", function () {
+        if (el("reference") && el("reference").value.trim() && !(el("referenceIsEmail") && el("referenceIsEmail").checked)) {
+          lookupReferenceHints(el("reference").value);
+        }
       });
     }
     if (el("referenceSuggestions")) {

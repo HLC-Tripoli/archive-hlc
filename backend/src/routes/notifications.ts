@@ -10,7 +10,9 @@ import {
   deleteBroadcast,
   deleteBroadcastsBatch,
   deleteNotification,
+  dismissPopupNotification,
   getUnreadCount,
+  listBroadcastTargets,
   listBroadcasts,
   listUserNotifications,
   markAllNotificationsRead,
@@ -132,7 +134,34 @@ export function registerNotificationRoutes(
     },
   );
 
+  // إغلاق/تجاهل إعلان منبثق كبير للمستخدم الحالي وتحديده كمقروء
+  app.post(
+    '/notifications/:id/dismiss-popup',
+    { preHandler: guards.requireAuth },
+    async (request) => {
+      const user = request.authUser!;
+      const { id } = request.params as { id: string };
+      if (!isUuid(id)) {
+        throw ApiError.badRequest('invalid_id', 'معرف الإشعار غير صحيح');
+      }
+      const ok = await dismissPopupNotification(pool, user.id, id);
+      if (!ok) {
+        throw ApiError.notFound('الإشعار غير موجود');
+      }
+      const unreadCount = await getUnreadCount(pool, user.id);
+      return { success: true, unreadCount };
+    },
+  );
+
   // --- إدارة الإشعارات الجماعية (للمدير فقط) ---
+
+  app.get(
+    '/notifications/broadcast-targets',
+    { preHandler: guards.requireAdmin },
+    async (request) => {
+      return listBroadcastTargets(pool, request.authUser!.id);
+    },
+  );
 
   app.get(
     '/notifications/broadcasts',
@@ -172,7 +201,21 @@ export function registerNotificationRoutes(
           properties: {
             title: { type: 'string', minLength: 1, maxLength: 255 },
             body: { type: 'string', minLength: 1, maxLength: 4000 },
-            audience: { type: 'string', enum: ['all', 'employees', 'admins'] },
+            audience: {
+              type: 'string',
+              enum: ['all', 'employees', 'admins', 'departments', 'users'],
+            },
+            isPopup: { type: 'boolean', default: false },
+            departmentIds: {
+              type: 'array',
+              maxItems: 100,
+              items: { type: 'string', format: 'uuid' },
+            },
+            userIds: {
+              type: 'array',
+              maxItems: 500,
+              items: { type: 'string', format: 'uuid' },
+            },
           },
         },
       },
@@ -183,17 +226,35 @@ export function registerNotificationRoutes(
         title: string;
         body: string;
         audience: BroadcastAudience;
+        isPopup?: boolean;
+        departmentIds?: string[];
+        userIds?: string[];
       };
       const title = body.title.trim();
       const messageBody = body.body.trim();
       if (!title || !messageBody) {
         throw ApiError.badRequest('missing_fields', 'عنوان الإشعار ونص الرسالة مطلوبان.');
       }
+      const departmentIds = Array.from(new Set(body.departmentIds ?? []));
+      const userIds = Array.from(new Set(body.userIds ?? []));
+      if (
+        (body.audience === 'departments' || body.audience === 'users') &&
+        departmentIds.length === 0 &&
+        userIds.length === 0
+      ) {
+        throw ApiError.badRequest(
+          'missing_targets',
+          'يرجى اختيار إدارة واحدة أو مستخدم واحد على الأقل لإرسال الإشعار.',
+        );
+      }
 
       const created = await createBroadcast(pool, {
         title,
         body: messageBody,
         audience: body.audience,
+        isPopup: Boolean(body.isPopup),
+        departmentIds,
+        userIds,
         actorUserId: user.id,
       });
 
@@ -208,6 +269,9 @@ export function registerNotificationRoutes(
           details: {
             title: created.title,
             audience: created.audience,
+            isPopup: created.isPopup,
+            targetDepartmentCount: created.targetDepartmentIds.length,
+            targetUserCount: created.targetUserIds.length,
             recipientCount: created.recipientCount,
           },
         },

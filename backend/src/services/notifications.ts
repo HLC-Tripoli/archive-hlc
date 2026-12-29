@@ -2,17 +2,34 @@ import type { Pool } from 'pg';
 import { withTransaction } from '../db/pool.js';
 import { containsPattern } from '../lib/sql.js';
 
-export type BroadcastAudience = 'all' | 'employees' | 'admins';
+export type BroadcastAudience = 'all' | 'employees' | 'admins' | 'departments' | 'users';
 
 export interface NotificationBroadcastRecord {
   id: string;
   title: string;
   body: string;
   audience: BroadcastAudience;
+  isPopup: boolean;
+  targetDepartmentIds: string[];
+  targetUserIds: string[];
+  targetDepartmentNames: string[];
+  targetUserNames: string[];
   sentBy: string | null;
   sentByName: string | null;
   recipientCount: number;
   createdAt: string;
+}
+
+export interface BroadcastTargetOptions {
+  departments: Array<{ id: string; name: string }>;
+  users: Array<{
+    id: string;
+    displayName: string;
+    username: string;
+    role: string;
+    departmentId: string | null;
+    departmentName: string | null;
+  }>;
 }
 
 export interface NotificationRecord {
@@ -26,6 +43,7 @@ export interface NotificationRecord {
   link: string | null;
   metadata: Record<string, unknown> | null;
   isRead: boolean;
+  dismissedAt: string | null;
   createdAt: string;
 }
 
@@ -83,6 +101,7 @@ export async function createNotification(
     link: row.link,
     metadata: row.metadata,
     isRead: row.is_read,
+    dismissedAt: null,
     createdAt: row.created_at.toISOString(),
   };
 }
@@ -131,7 +150,7 @@ export async function listUserNotifications(
   pool: Pool,
   userId: string,
   options: { limit?: number; offset?: number; unreadOnly?: boolean } = {},
-): Promise<{ items: NotificationRecord[]; unreadCount: number }> {
+): Promise<{ items: NotificationRecord[]; unreadCount: number; pendingPopups: NotificationRecord[] }> {
   const limit = Math.max(1, Math.min(options.limit ?? 20, 100));
   const offset = Math.max(0, options.offset ?? 0);
 
@@ -142,7 +161,7 @@ export async function listUserNotifications(
   const unreadCount = parseInt(unreadRes.rows[0]?.count || '0', 10);
 
   let query = `
-    SELECT n.id, n.user_id, n.actor_user_id, n.title, n.body, n.type, n.link, n.metadata, n.is_read, n.created_at,
+    SELECT n.id, n.user_id, n.actor_user_id, n.title, n.body, n.type, n.link, n.metadata, n.is_read, n.dismissed_at, n.created_at,
            u.display_name AS actor_name
     FROM notifications n
     LEFT JOIN users u ON u.id = n.actor_user_id
@@ -168,10 +187,11 @@ export async function listUserNotifications(
     link: string | null;
     metadata: Record<string, unknown> | null;
     is_read: boolean;
+    dismissed_at: Date | null;
     created_at: Date;
   }>(query, params);
 
-  const items: NotificationRecord[] = itemsRes.rows.map((row) => ({
+  const mapRow = (row: (typeof itemsRes.rows)[number]): NotificationRecord => ({
     id: row.id,
     userId: row.user_id,
     actorUserId: row.actor_user_id,
@@ -182,10 +202,83 @@ export async function listUserNotifications(
     link: row.link,
     metadata: row.metadata,
     isRead: row.is_read,
+    dismissedAt: row.dismissed_at ? row.dismissed_at.toISOString() : null,
     createdAt: row.created_at.toISOString(),
-  }));
+  });
 
-  return { items, unreadCount };
+  const items: NotificationRecord[] = itemsRes.rows.map(mapRow);
+
+  const popupsRes = await pool.query<(typeof itemsRes.rows)[number]>(
+    `SELECT n.id, n.user_id, n.actor_user_id, n.title, n.body, n.type, n.link, n.metadata, n.is_read, n.dismissed_at, n.created_at,
+            u.display_name AS actor_name
+       FROM notifications n
+       LEFT JOIN users u ON u.id = n.actor_user_id
+       JOIN notification_broadcasts b ON b.id = n.broadcast_id
+      WHERE n.user_id = $1
+        AND n.type = 'broadcast'
+        AND b.is_popup = true
+        AND n.dismissed_at IS NULL
+      ORDER BY n.created_at DESC
+      LIMIT 10`,
+    [userId],
+  );
+
+  return { items, unreadCount, pendingPopups: popupsRes.rows.map(mapRow) };
+}
+
+export async function dismissPopupNotification(
+  pool: Pool,
+  userId: string,
+  notificationId: string,
+): Promise<boolean> {
+  const res = await pool.query(
+    `UPDATE notifications
+        SET dismissed_at = COALESCE(dismissed_at, now()),
+            is_read = true
+      WHERE id = $1::uuid AND user_id = $2::uuid`,
+    [notificationId, userId],
+  );
+  return (res.rowCount ?? 0) > 0;
+}
+
+export async function listBroadcastTargets(
+  pool: Pool,
+  actorUserId: string,
+): Promise<BroadcastTargetOptions> {
+  const [deptsRes, usersRes] = await Promise.all([
+    pool.query<{ id: string; name: string }>(
+      `SELECT id, name FROM departments WHERE is_active = true ORDER BY name ASC`,
+    ),
+    pool.query<{
+      id: string;
+      display_name: string;
+      username: string;
+      role: string;
+      department_id: string | null;
+      department_name: string | null;
+    }>(
+      `SELECT u.id, u.display_name, u.username, u.role::text AS role,
+              u.department_id, d.name AS department_name
+         FROM users u
+         LEFT JOIN departments d ON d.id = u.department_id
+        WHERE u.is_active = true
+          AND u.id <> $1::uuid
+        ORDER BY coalesce(d.name, ''), u.display_name ASC`,
+      [actorUserId],
+    ),
+  ]);
+
+  return {
+    departments: deptsRes.rows.map((d) => ({ id: d.id, name: d.name })),
+    users: usersRes.rows.map((u) => ({
+      id: u.id,
+      displayName: u.display_name,
+      username: u.username,
+      role: u.role,
+      departmentId: u.department_id,
+      departmentName: u.department_name,
+    })),
+  };
 }
 
 export async function getUnreadCount(pool: Pool, userId: string): Promise<number> {
@@ -248,27 +341,47 @@ export async function createBroadcast(
     title: string;
     body: string;
     audience: BroadcastAudience;
+    isPopup?: boolean;
+    departmentIds?: string[];
+    userIds?: string[];
     actorUserId: string;
   },
 ): Promise<NotificationBroadcastRecord> {
   const title = input.title.trim();
   const body = input.body.trim();
+  const isPopup = Boolean(input.isPopup);
+  const deptIds = Array.from(new Set(input.departmentIds ?? []));
+  const userIds = Array.from(new Set(input.userIds ?? []));
 
   return withTransaction(pool, async (client) => {
-    const roleClause =
-      input.audience === 'employees'
-        ? `AND role = 'employee'`
-        : input.audience === 'admins'
-          ? `AND role = 'admin'`
-          : '';
+    let recipientsRes: { rows: Array<{ id: string }> };
+    if (input.audience === 'departments' || input.audience === 'users') {
+      recipientsRes = await client.query<{ id: string }>(
+        `SELECT id FROM users
+          WHERE is_active = true
+            AND id <> $1::uuid
+            AND (
+              (cardinality($2::uuid[]) > 0 AND department_id = ANY($2::uuid[]))
+              OR (cardinality($3::uuid[]) > 0 AND id = ANY($3::uuid[]))
+            )`,
+        [input.actorUserId, deptIds, userIds],
+      );
+    } else {
+      const roleClause =
+        input.audience === 'employees'
+          ? `AND role = 'employee'`
+          : input.audience === 'admins'
+            ? `AND role = 'admin'`
+            : '';
 
-    const recipientsRes = await client.query<{ id: string }>(
-      `SELECT id FROM users
-        WHERE is_active = true
-          AND id <> $1::uuid
-          ${roleClause}`,
-      [input.actorUserId],
-    );
+      recipientsRes = await client.query<{ id: string }>(
+        `SELECT id FROM users
+          WHERE is_active = true
+            AND id <> $1::uuid
+            ${roleClause}`,
+        [input.actorUserId],
+      );
+    }
     const recipientIds = recipientsRes.rows.map((r) => r.id);
 
     const insertedRes = await client.query<{
@@ -276,14 +389,17 @@ export async function createBroadcast(
       title: string;
       body: string;
       audience: BroadcastAudience;
+      is_popup: boolean;
+      target_department_ids: string[];
+      target_user_ids: string[];
       sent_by: string | null;
       recipient_count: number;
       created_at: Date;
     }>(
-      `INSERT INTO notification_broadcasts (title, body, audience, sent_by, recipient_count)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING id, title, body, audience, sent_by, recipient_count, created_at`,
-      [title, body, input.audience, input.actorUserId, recipientIds.length],
+      `INSERT INTO notification_broadcasts (title, body, audience, is_popup, target_department_ids, target_user_ids, sent_by, recipient_count)
+       VALUES ($1, $2, $3, $4, $5::uuid[], $6::uuid[], $7, $8)
+       RETURNING id, title, body, audience, is_popup, target_department_ids, target_user_ids, sent_by, recipient_count, created_at`,
+      [title, body, input.audience, isPopup, deptIds, userIds, input.actorUserId, recipientIds.length],
     );
     const row = insertedRes.rows[0];
     if (!row) throw new Error('Failed to insert broadcast');
@@ -292,6 +408,9 @@ export async function createBroadcast(
       const metadata = JSON.stringify({
         audience: input.audience,
         broadcastId: row.id,
+        isPopup,
+        targetDepartmentCount: deptIds.length,
+        targetUserCount: userIds.length,
       });
       await client.query(
         `INSERT INTO notifications (user_id, actor_user_id, title, body, type, link, metadata, broadcast_id)
@@ -301,16 +420,35 @@ export async function createBroadcast(
       );
     }
 
-    const senderRes = await client.query<{ display_name: string }>(
-      `SELECT display_name FROM users WHERE id = $1::uuid`,
-      [input.actorUserId],
-    );
+    const [senderRes, deptNamesRes, userNamesRes] = await Promise.all([
+      client.query<{ display_name: string }>(
+        `SELECT display_name FROM users WHERE id = $1::uuid`,
+        [input.actorUserId],
+      ),
+      deptIds.length
+        ? client.query<{ name: string }>(
+            `SELECT name FROM departments WHERE id = ANY($1::uuid[]) ORDER BY name ASC`,
+            [deptIds],
+          )
+        : Promise.resolve({ rows: [] as Array<{ name: string }> }),
+      userIds.length
+        ? client.query<{ display_name: string }>(
+            `SELECT display_name FROM users WHERE id = ANY($1::uuid[]) ORDER BY display_name ASC`,
+            [userIds],
+          )
+        : Promise.resolve({ rows: [] as Array<{ display_name: string }> }),
+    ]);
 
     return {
       id: row.id,
       title: row.title,
       body: row.body,
       audience: row.audience,
+      isPopup: row.is_popup,
+      targetDepartmentIds: row.target_department_ids ?? [],
+      targetUserIds: row.target_user_ids ?? [],
+      targetDepartmentNames: deptNamesRes.rows.map((d) => d.name),
+      targetUserNames: userNamesRes.rows.map((u) => u.display_name),
       sentBy: row.sent_by,
       sentByName: senderRes.rows[0]?.display_name ?? null,
       recipientCount: row.recipient_count,
@@ -357,12 +495,27 @@ export async function listBroadcasts(
     title: string;
     body: string;
     audience: BroadcastAudience;
+    is_popup: boolean;
+    target_department_ids: string[] | null;
+    target_user_ids: string[] | null;
+    target_department_names: string[] | null;
+    target_user_names: string[] | null;
     sent_by: string | null;
     sent_by_name: string | null;
     recipient_count: number;
     created_at: Date;
   }>(
-    `SELECT b.id, b.title, b.body, b.audience, b.sent_by, u.display_name AS sent_by_name,
+    `SELECT b.id, b.title, b.body, b.audience, b.is_popup,
+            b.target_department_ids, b.target_user_ids,
+            COALESCE(
+              (SELECT array_agg(d.name ORDER BY d.name) FROM departments d WHERE d.id = ANY(b.target_department_ids)),
+              '{}'
+            ) AS target_department_names,
+            COALESCE(
+              (SELECT array_agg(tu.display_name ORDER BY tu.display_name) FROM users tu WHERE tu.id = ANY(b.target_user_ids)),
+              '{}'
+            ) AS target_user_names,
+            b.sent_by, u.display_name AS sent_by_name,
             b.recipient_count, b.created_at
        FROM notification_broadcasts b
        LEFT JOIN users u ON u.id = b.sent_by
@@ -378,6 +531,11 @@ export async function listBroadcasts(
       title: row.title,
       body: row.body,
       audience: row.audience,
+      isPopup: Boolean(row.is_popup),
+      targetDepartmentIds: row.target_department_ids ?? [],
+      targetUserIds: row.target_user_ids ?? [],
+      targetDepartmentNames: row.target_department_names ?? [],
+      targetUserNames: row.target_user_names ?? [],
       sentBy: row.sent_by,
       sentByName: row.sent_by_name,
       recipientCount: row.recipient_count,

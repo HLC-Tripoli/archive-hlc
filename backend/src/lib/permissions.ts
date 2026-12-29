@@ -45,6 +45,7 @@ export const DEFAULT_DEPARTMENT_PERMISSIONS: readonly DepartmentPermission[] = [
   'proposal',
   'minutes',
   'report',
+  'delivered_to',
 ];
 
 export function docTypeToDeptPerm(type: string): DepartmentPermission {

@@ -67,6 +67,7 @@ async function createDocument(reference: string, departmentId?: string): Promise
   const response = await apiRequest(context.app, client, 'POST', '/documents', {
     payload: {
       reference,
+      sequenceNumber: `SQ-${reference}`,
       title: `معاملة ${reference}`,
       type: 'incoming',
       date: '2026-01-15',

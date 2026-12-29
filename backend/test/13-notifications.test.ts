@@ -216,3 +216,80 @@ test('Broadcast notifications: audience targeting, sender exclusion, history sea
   const adm2Final = await apiRequest(context.app, admin2Client, 'GET', '/notifications');
   assert.equal((adm2Final.json() as { items: unknown[] }).items.length, 0);
 });
+
+test('Broadcast department/user targeting and popup announcement dismiss flow', async () => {
+  const deptARes = await apiRequest(context.app, adminClient, 'POST', '/departments', { payload: { name: 'قسم الشبكات' } });
+  const deptBRes = await apiRequest(context.app, adminClient, 'POST', '/departments', { payload: { name: 'قسم المالية' } });
+  const deptA = (deptARes.json() as { department: { id: string } }).department.id;
+  const deptB = (deptBRes.json() as { department: { id: string } }).department.id;
+
+  const userARes = await createTestUser(context.pool, { username: 'net_emp', role: 'employee', departmentId: deptA });
+  const userB1Res = await createTestUser(context.pool, { username: 'fin_emp1', role: 'employee', departmentId: deptB });
+  await createTestUser(context.pool, { username: 'fin_emp2', role: 'employee', departmentId: deptB });
+
+  const netClient = await loginClient(context.app, 'net_emp');
+  const fin1Client = await loginClient(context.app, 'fin_emp1');
+  const fin2Client = await loginClient(context.app, 'fin_emp2');
+
+  // Employee cannot fetch broadcast targets
+  const targetsForbidden = await apiRequest(context.app, netClient, 'GET', '/notifications/broadcast-targets');
+  assert.equal(targetsForbidden.statusCode, 403);
+
+  const targetsRes = await apiRequest(context.app, adminClient, 'GET', '/notifications/broadcast-targets');
+  assert.equal(targetsRes.statusCode, 200);
+  const targets = targetsRes.json() as { departments: Array<{ id: string }>; users: Array<{ id: string }> };
+  assert.ok(targets.departments.some((d) => d.id === deptA));
+  assert.ok(targets.users.some((u) => u.id === userARes.id));
+
+  // Send popup broadcast to all of Dept A + only fin_emp1 from Dept B
+  const sendRes = await apiRequest(context.app, adminClient, 'POST', '/notifications/broadcasts', {
+    payload: {
+      audience: 'departments',
+      title: 'إعلان تحديث كبير',
+      body: 'تم تفعيل ميزات جديدة اليوم.',
+      isPopup: true,
+      departmentIds: [deptA],
+      userIds: [userB1Res.id],
+    },
+  });
+  assert.equal(sendRes.statusCode, 201, sendRes.body);
+  const sent = sendRes.json() as {
+    recipientCount: number;
+    isPopup: boolean;
+    targetDepartmentNames: string[];
+    targetUserNames: string[];
+  };
+  assert.equal(sent.recipientCount, 2);
+  assert.equal(sent.isPopup, true);
+  assert.deepEqual(sent.targetDepartmentNames, ['قسم الشبكات']);
+  assert.equal(sent.targetUserNames.length, 1);
+
+  // net_emp and fin_emp1 see pending popup; fin_emp2 does NOT
+  const netNotifs = await apiRequest(context.app, netClient, 'GET', '/notifications');
+  const netBody = netNotifs.json() as { pendingPopups: Array<{ id: string }>; unreadCount: number };
+  assert.equal(netBody.pendingPopups.length, 1);
+  assert.equal(netBody.unreadCount, 1);
+
+  const fin1Notifs = await apiRequest(context.app, fin1Client, 'GET', '/notifications');
+  assert.equal((fin1Notifs.json() as { pendingPopups: unknown[] }).pendingPopups.length, 1);
+
+  const fin2Notifs = await apiRequest(context.app, fin2Client, 'GET', '/notifications');
+  assert.equal((fin2Notifs.json() as { items: unknown[]; pendingPopups: unknown[] }).items.length, 0);
+  assert.equal((fin2Notifs.json() as { pendingPopups: unknown[] }).pendingPopups.length, 0);
+
+  // Dismiss popup for net_emp -> clears pendingPopups and marks read, stays in bell list
+  const dismissRes = await apiRequest(
+    context.app,
+    netClient,
+    'POST',
+    `/notifications/${netBody.pendingPopups[0]!.id}/dismiss-popup`,
+  );
+  assert.equal(dismissRes.statusCode, 200);
+  assert.equal((dismissRes.json() as { unreadCount: number }).unreadCount, 0);
+
+  const netAfter = await apiRequest(context.app, netClient, 'GET', '/notifications');
+  const netAfterBody = netAfter.json() as { items: unknown[]; pendingPopups: unknown[]; unreadCount: number };
+  assert.equal(netAfterBody.pendingPopups.length, 0);
+  assert.equal(netAfterBody.unreadCount, 0);
+  assert.equal(netAfterBody.items.length, 1);
+});

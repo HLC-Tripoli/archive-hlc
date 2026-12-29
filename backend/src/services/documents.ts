@@ -705,7 +705,11 @@ export async function getDocumentHistoryEventById(
   db: Queryable,
   documentId: string,
   auditId: string,
+  allowCreated = false,
 ): Promise<DocumentHistoryEvent | null> {
+  const actions = allowCreated
+    ? `('document.updated', 'document.edit_restored', 'document.created')`
+    : `('document.updated', 'document.edit_restored')`;
   const { rows } = await db.query<{
     id: string;
     action: string;
@@ -721,7 +725,7 @@ export async function getDocumentHistoryEventById(
       WHERE a.id = $1::bigint
         AND a.entity_type = 'document'
         AND a.entity_id = $2
-        AND a.action IN ('document.updated', 'document.edit_restored')
+        AND a.action IN ${actions}
       LIMIT 1`,
     [auditId, documentId],
   );
@@ -735,6 +739,43 @@ export async function getDocumentHistoryEventById(
     details: row.details,
     createdAt: row.created_at,
   };
+}
+
+export async function getDocumentHistoryEventsAfter(
+  db: Queryable,
+  documentId: string,
+  pointEvent: { id: string; createdAt: Date },
+): Promise<DocumentHistoryEvent[]> {
+  const { rows } = await db.query<{
+    id: string;
+    action: string;
+    actor_username: string | null;
+    actor_display_name: string | null;
+    details: unknown;
+    created_at: Date;
+  }>(
+    `SELECT a.id, a.action, a.actor_username, u.display_name AS actor_display_name,
+            a.details, a.created_at
+       FROM audit_log a
+       LEFT JOIN users u ON u.id = a.actor_user_id
+      WHERE a.entity_type = 'document'
+        AND a.entity_id = $1
+        AND a.action IN ('document.updated', 'document.edit_restored')
+        AND (
+          a.created_at > $2
+          OR (a.created_at = $2 AND a.id > $3::bigint)
+        )
+      ORDER BY a.created_at DESC, a.id DESC`,
+    [documentId, pointEvent.createdAt, pointEvent.id],
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    action: row.action,
+    actorUsername: row.actor_username,
+    actorDisplayName: row.actor_display_name,
+    details: row.details,
+    createdAt: row.created_at,
+  }));
 }
 
 export async function getDocumentHistoryEventsFrom(
@@ -1003,17 +1044,79 @@ export function normalizeReferenceKey(value: string): string {
 }
 
 /**
+ * التحقق مما إذا كانت توجد معاملة نشطة مطابقة تماماً في جميع الحقول
+ * (تاريخ الرسالة، الرقم الإشاري، رقم التسلسل، الموضوع، من، إلى، الملاحظات، والنوع).
+ */
+export async function findExactDuplicateDocument(
+  db: Queryable,
+  input: {
+    type: DocumentTypeDb;
+    date: string;
+    reference: string | null;
+    sequenceNumber: string | null;
+    title: string | null;
+    sender: string;
+    recipient: string;
+    notes: string;
+    departmentId: string | null;
+  },
+  access: DocumentAccessScope,
+  excludeId?: string,
+): Promise<{ id: string; reference: string | null; title: string | null } | null> {
+  const deptId = access.isAdmin ? input.departmentId : access.departmentId;
+  const { rows } = await db.query<{
+    id: string;
+    reference: string | null;
+    title: string | null;
+  }>(
+    `SELECT doc.id, doc.reference, doc.title
+       FROM documents doc
+      WHERE doc.deleted_at IS NULL
+        AND doc.doc_type = $1::document_type
+        AND doc.transaction_date = $2::date
+        AND lower(btrim(coalesce(doc.reference, ''))) = lower(btrim($3))
+        AND lower(btrim(coalesce(doc.sequence_number, ''))) = lower(btrim($4))
+        AND lower(btrim(coalesce(doc.title, ''))) = lower(btrim($5))
+        AND lower(btrim(coalesce(doc.sender, ''))) = lower(btrim($6))
+        AND lower(btrim(coalesce(doc.recipient, ''))) = lower(btrim($7))
+        AND lower(btrim(coalesce(doc.notes, ''))) = lower(btrim($8))
+        AND doc.department_id IS NOT DISTINCT FROM $9::uuid
+        AND ($10::uuid IS NULL OR doc.id <> $10::uuid)
+      LIMIT 1`,
+    [
+      input.type,
+      input.date,
+      input.reference ?? '',
+      input.sequenceNumber ?? '',
+      input.title ?? '',
+      input.sender ?? '',
+      input.recipient ?? '',
+      input.notes ?? '',
+      deptId,
+      excludeId ?? null,
+    ],
+  );
+  return rows[0] ?? null;
+}
+
+/**
  * إرجاع اقتراحات للرقم الإشاري أثناء الكتابة مع إبراز التطابقات المطبّعة المتشابهة
- * باستخدام فهرس pg_trgm وفهرس التطبيع (documents_reference_norm_idx).
+ * ضمن نفس السنة فقط (إعادة تعيين سنوية تلقائية للاقتراحات والتحذيرات).
  */
 export async function findReferenceHints(
   db: Queryable,
   query: string,
   access: DocumentAccessScope,
   excludeId?: string,
+  year?: number,
 ): Promise<{ hints: ReferenceHint[]; exactNormalizedMatch: ReferenceHint | null }> {
   const trimmed = query.trim();
   if (!trimmed) return { hints: [], exactNormalizedMatch: null };
+
+  const targetYear =
+    typeof year === 'number' && Number.isInteger(year) && year >= 1900 && year <= 2200
+      ? year
+      : new Date().getFullYear();
 
   const normKey = normalizeReferenceKey(trimmed);
   const pattern = containsPattern(trimmed);
@@ -1036,6 +1139,7 @@ export async function findReferenceHints(
        FROM documents doc
       WHERE doc.deleted_at IS NULL
         AND doc.reference IS NOT NULL
+        AND EXTRACT(YEAR FROM doc.transaction_date)::int = $7::int
         AND ($4::boolean OR doc.department_id = $5)
         AND ($6::uuid IS NULL OR doc.id <> $6)
         AND (
@@ -1044,7 +1148,7 @@ export async function findReferenceHints(
         )
       ORDER BY exact_normalized DESC, doc.transaction_date DESC, doc.created_at DESC
       LIMIT 8`,
-    [pattern, normKey, normPattern, access.isAdmin, access.departmentId, excludeId ?? null],
+    [pattern, normKey, normPattern, access.isAdmin, access.departmentId, excludeId ?? null, targetYear],
   );
 
   const hints: ReferenceHint[] = rows.map((row) => ({

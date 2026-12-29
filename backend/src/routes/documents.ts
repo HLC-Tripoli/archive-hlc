@@ -22,11 +22,13 @@ import {
   deleteDocumentLink,
   DOCUMENT_STATUSES,
   DOCUMENT_TYPES,
+  findExactDuplicateDocument,
   findLinkCandidates,
   findReferenceHints,
   getDocumentById,
   getDocumentHistory,
   getDocumentHistoryEventById,
+  getDocumentHistoryEventsAfter,
   getDocumentHistoryEventsFrom,
   listDocumentParties,
   getDocumentWorkflow,
@@ -231,6 +233,7 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
           properties: {
             q: { type: 'string', maxLength: 200 },
             excludeId: { type: 'string', maxLength: 64 },
+            year: { type: 'integer', minimum: 1900, maximum: 2200 },
           },
         },
       },
@@ -238,11 +241,11 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
     async (request) => {
       assertPermission(request.authUser!, 'view');
       const access = resolveDocumentAccessScope(request.authUser!);
-      const query = request.query as { q?: string; excludeId?: string };
+      const query = request.query as { q?: string; excludeId?: string; year?: number };
       const q = (query.q ?? '').trim();
       if (!q) return { hints: [], exactNormalizedMatch: null };
       const excludeId = query.excludeId && isUuid(query.excludeId) ? query.excludeId : undefined;
-      return findReferenceHints(pool, q, access, excludeId);
+      return findReferenceHints(pool, q, access, excludeId, query.year);
     },
   );
 
@@ -334,7 +337,7 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
           type: 'object',
           additionalProperties: false,
           properties: {
-            target: { type: 'string', enum: ['before', 'after'], default: 'before' },
+            target: { type: 'string', enum: ['before', 'after', 'point'], default: 'before' },
           },
         },
       },
@@ -344,8 +347,9 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
       assertPermission(user, 'edit');
       const access = resolveDocumentAccessScope(user);
       const { id, auditId } = request.params as { id: string; auditId: string };
-      const body = (request.body ?? {}) as { target?: 'before' | 'after' };
-      const target: 'before' | 'after' = body.target === 'after' ? 'after' : 'before';
+      const body = (request.body ?? {}) as { target?: 'before' | 'after' | 'point' };
+      const target: 'before' | 'after' | 'point' =
+        body.target === 'after' ? 'after' : body.target === 'point' ? 'point' : 'before';
       if (!isUuid(id)) throw ApiError.notFound('المعاملة غير موجودة.');
 
       const existing = await getDocumentById(pool, id, access);
@@ -355,12 +359,24 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
       }
       assertDepartmentPermission(user, docTypeToDeptPerm(existing.type));
 
-      const event = await getDocumentHistoryEventById(pool, id, auditId);
+      const event = await getDocumentHistoryEventById(pool, id, auditId, target === 'point');
       if (!event) throw ApiError.notFound('سجل التعديل المطلوب غير موجود.');
 
-      // نجمع التعديلات من الأحدث إلى الأقدم حتى التعديل المستهدف، ونطبّق القيم السابقة (before)
-      // على كل حقل لإعادة المعاملة إلى حالتها الحقيقية الكاملة قبل هذا التعديل.
-      const eventsToRewind = await getDocumentHistoryEventsFrom(pool, id, event);
+      // في وضع point: نعيد المعاملة إلى حالتها عند هذه النقطة بعكس التعديلات الأحدث منها فقط.
+      // في الوضع التقليدي before/after: نجمع التعديلات من الأحدث حتى الحدث المستهدف نفسه.
+      const eventsToRewind =
+        target === 'point'
+          ? await getDocumentHistoryEventsAfter(pool, id, event)
+          : await getDocumentHistoryEventsFrom(pool, id, event);
+      if (target === 'point' && eventsToRewind.length === 0) {
+        return {
+          status: 'no_change',
+          document: existing,
+          changedFields: [],
+          changes: [],
+          deletedEventsCount: 0,
+        };
+      }
       const patch: DocumentPatch = {};
       for (const ev of eventsToRewind) {
         const details = ev.details as {
@@ -492,7 +508,8 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
             throw new ApiError(403, 'department_forbidden', 'لا يمكنك نقل المعاملة إلى إدارة أخرى.');
           }
 
-          // حذف هذا التعديل وكافة التعديلات الأحدث منه من سجل التدقيق (الاحتفاظ بتسجيل المعاملة document.created).
+          // حذف التعديلات الأحدث من نقطة الاستعادة (الاحتفاظ بالحدث المستهدف في وضع point، وبـ document.created دائماً).
+          const idComparator = target === 'point' ? '>' : '>=';
           const delRes = await client.query(
             `DELETE FROM audit_log
               WHERE entity_type = 'document'
@@ -500,7 +517,7 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
                 AND action IN ('document.updated', 'document.edit_restored')
                 AND (
                   created_at > $2
-                  OR (created_at = $2 AND id >= $3::bigint)
+                  OR (created_at = $2 AND id ${idComparator} $3::bigint)
                 )`,
             [id, event.createdAt, event.id],
           );
@@ -726,8 +743,8 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
           throw ApiError.badRequest('missing_title', 'عنوان الموضوع مطلوب.');
         }
       } else if (!isOtherGroup) {
-        if (!reference || !title) {
-          throw ApiError.badRequest('missing_fields', 'الرقم الاشاري وموضوع الرسالة مطلوبان.');
+        if (!reference || !title || !sequenceNumber) {
+          throw ApiError.badRequest('missing_fields', 'الرقم الاشاري ورقم التسلسل وموضوع الرسالة مطلوبة.');
         }
       } else {
         if (!title) {
@@ -756,6 +773,30 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
         }
         const department = await getDepartmentById(pool, body.departmentId);
         if (!department) throw ApiError.badRequest('invalid_department', 'الإدارة المحددة غير موجودة.');
+      }
+
+      if (!access.isAdmin) {
+        const exactDup = await findExactDuplicateDocument(
+          pool,
+          {
+            type: body.type,
+            date,
+            reference,
+            sequenceNumber,
+            title,
+            sender: (body.sender ?? '').trim(),
+            recipient: (body.recipient ?? '').trim(),
+            notes,
+            departmentId: body.departmentId ?? null,
+          },
+          access,
+        );
+        if (exactDup) {
+          throw ApiError.conflict(
+            'duplicate_document',
+            'توجد معاملة مسجلة بالفعل مطابقة تماماً في جميع الحقول. يرجى تعديل أحد الحقول أو مراجعة المعاملة الحالية.',
+          );
+        }
       }
 
       if (body.linkedParentId && !isUuid(body.linkedParentId)) {
@@ -908,8 +949,33 @@ export function registerDocumentRoutes(app: FastifyInstance, deps: DocumentRoute
         if (!isOtherGroup && patch.reference !== undefined && !patch.reference) {
           throw ApiError.badRequest('invalid_reference', 'الرقم الاشاري مطلوب.');
         }
+        if (!isOtherGroup && patch.sequenceNumber !== undefined && !patch.sequenceNumber) {
+          throw ApiError.badRequest('invalid_sequence_number', 'رقم التسلسل مطلوب.');
+        }
         if (isOtherGroup && patch.notes !== undefined && !patch.notes) {
           throw ApiError.badRequest('missing_notes', 'الملاحظات مطلوبة لهذه المعاملة.');
+        }
+        const nextDoc = {
+          type: targetType,
+          date: patch.date !== undefined && patch.date ? patch.date : existing.date,
+          reference: patch.reference !== undefined ? patch.reference : existing.reference,
+          sequenceNumber:
+            patch.sequenceNumber !== undefined ? patch.sequenceNumber : existing.sequenceNumber,
+          title: patch.title !== undefined ? patch.title : existing.title,
+          sender: patch.sender !== undefined ? patch.sender : existing.sender,
+          recipient: patch.recipient !== undefined ? patch.recipient : existing.recipient,
+          notes: patch.notes !== undefined ? patch.notes : existing.notes,
+          departmentId:
+            patch.departmentId !== undefined
+              ? patch.departmentId
+              : existing.department?.id ?? null,
+        };
+        const exactDup = await findExactDuplicateDocument(pool, nextDoc, access, id);
+        if (exactDup) {
+          throw ApiError.conflict(
+            'duplicate_document',
+            'توجد معاملة مسجلة بالفعل مطابقة تماماً في جميع الحقول. يرجى تعديل أحد الحقول أو مراجعة المعاملة الحالية.',
+          );
         }
       }
 

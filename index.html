@@ -6,7 +6,7 @@
     <title>هاتف ليبيا - الأرشيف الإلكتروني</title>
     <meta name="theme-color" content="#f4f6f9" />
     <script src="./js/theme-pre.js"></script>
-    <link rel="stylesheet" href="./css/style.css?v=1.0.73j" />
+    <link rel="stylesheet" href="./css/style.css?v=1.0.73l" />
     <link rel="icon" href="./img/logo.svg" />
     <meta name="referrer" content="same-origin" />
   </head>
@@ -680,7 +680,37 @@
                 <option value="all" data-i18n="broadcast_audience_all">الكل (الموظفون والمديرون)</option>
                 <option value="employees" data-i18n="broadcast_audience_employees">الموظفون فقط</option>
                 <option value="admins" data-i18n="broadcast_audience_admins">المديرون فقط</option>
+                <option value="departments" data-i18n="broadcast_audience_departments">إدارات محددة (مع خيار مستخدمين محددين)</option>
+                <option value="users" data-i18n="broadcast_audience_users">مستخدمون محددون</option>
               </select>
+              <div id="broadcastTargetPicker" class="broadcast-target-picker" hidden>
+                <div id="broadcastDeptPickerWrap" hidden>
+                  <div class="broadcast-picker-header">
+                    <span data-i18n="broadcast_pick_departments">اختر الإدارات المطلوبة (كل المستخدمين أو أشخاص محددين):</span>
+                    <button type="button" class="small-button secondary-button" id="broadcastClearTargetsBtn" data-i18n="broadcast_clear_targets">مسح الاختيار</button>
+                  </div>
+                  <div id="broadcastDeptPickerList" class="broadcast-dept-picker-list"></div>
+                </div>
+                <div id="broadcastUserPickerWrap" hidden>
+                  <div class="broadcast-picker-header">
+                    <span data-i18n="broadcast_pick_users">اختر المستخدمين المطلوبين:</span>
+                    <button type="button" class="small-button secondary-button" id="broadcastClearUsersBtn" data-i18n="broadcast_clear_targets">مسح الاختيار</button>
+                  </div>
+                  <div class="broadcast-user-picker-toolbar">
+                    <input
+                      type="search"
+                      id="broadcastUserPickerSearch"
+                      data-i18n-placeholder="broadcast_user_search_placeholder"
+                      placeholder="ابحث بالاسم أو اسم المستخدم..."
+                    />
+                    <select id="broadcastUserPickerDeptFilter">
+                      <option value="" data-i18n="all_departments">جميع الإدارات</option>
+                    </select>
+                  </div>
+                  <div id="broadcastUserPickerList" class="broadcast-user-picker-list"></div>
+                </div>
+                <div id="broadcastTargetSummary" class="broadcast-target-summary"></div>
+              </div>
               <label for="broadcastTitle" data-i18n="broadcast_title_label">عنوان الإشعار *</label>
               <input
                 id="broadcastTitle"
@@ -699,6 +729,10 @@
                 data-i18n-placeholder="broadcast_body_placeholder"
                 placeholder="اكتب نص الإشعار الذي سيظهر للمستلمين..."
               ></textarea>
+              <label class="checkbox-field broadcast-popup-toggle" for="broadcastIsPopup">
+                <input type="checkbox" id="broadcastIsPopup" />
+                <span data-i18n="broadcast_is_popup_label">📢 إظهار كإعلان منبثق كبير على شاشة المستهدفين</span>
+              </label>
               <div class="form-actions">
                 <button class="button" type="submit" id="sendBroadcastBtn" data-i18n="broadcast_send_btn">إرسال الإشعار</button>
               </div>
@@ -947,6 +981,10 @@
               <input id="reference" required maxlength="200" autocomplete="off" data-i18n-placeholder="doc_ref_placeholder" placeholder="مثال: 2026/و/001" />
               <div id="referenceSuggestions" class="ref-suggestions" hidden></div>
             </div>
+            <label class="checkbox-field ref-email-checkbox" for="referenceIsEmail">
+              <input type="checkbox" id="referenceIsEmail" />
+              <span data-i18n="ref_is_email_label">البريد الإلكتروني</span>
+            </label>
             <div id="referenceSimilarityWarning" class="alert alert-warning ref-warning-banner" hidden></div>
           </div>
           <div id="sequenceNumberFieldGroup">
@@ -1723,7 +1761,26 @@
 
     <script src="./js/theme.js?v=1.0.73j"></script>
     <script src="./js/api.js?v=1.0.73j"></script>
-    <script src="./js/i18n.js?v=1.0.73j"></script>
-    <script src="./js/script.js?v=1.0.73k"></script>
+    <!-- نافذة الإعلان المنبثق الكبير -->
+    <div class="modal" id="announcementPopupModal" role="dialog" aria-modal="true" aria-labelledby="announcementPopupTitle">
+      <div class="modal-box modal-box-announcement">
+        <div class="announcement-banner">
+          <div class="announcement-banner-icon" aria-hidden="true">📢</div>
+          <div class="announcement-banner-text">
+            <span class="announcement-badge" data-i18n="announcement_popup_badge">إعلان مهم</span>
+            <h2 id="announcementPopupTitle">إعلان</h2>
+          </div>
+          <span class="announcement-counter" id="announcementPopupCounter" hidden></span>
+        </div>
+        <div class="announcement-meta" id="announcementPopupMeta"></div>
+        <div class="announcement-body" id="announcementPopupBody"></div>
+        <div class="form-actions announcement-actions">
+          <button type="button" class="button" id="announcementPopupDismissBtn" data-i18n="announcement_dismiss_btn">فهمت / إغلاق</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="./js/i18n.js?v=1.0.73l"></script>
+    <script src="./js/script.js?v=1.0.73l"></script>
   </body>
 </html>

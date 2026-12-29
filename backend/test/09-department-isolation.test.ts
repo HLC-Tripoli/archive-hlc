@@ -80,6 +80,7 @@ async function createDocument(
   const response = await apiRequest(context.app, client, 'POST', '/documents', {
     payload: {
       reference,
+      sequenceNumber: `SQ-${reference}`,
       title: `معاملة ${reference}`,
       type: 'incoming',
       date: '2026-04-01',
@@ -334,6 +335,7 @@ test('employee writes always use the current assigned department and cannot move
   const created = await apiRequest(context.app, employeeAClient, 'POST', '/documents', {
     payload: {
       reference: 'ISO-WRITE-1',
+      sequenceNumber: 'IW-1',
       title: 'معاملة بلا إدارة في الطلب',
       type: 'incoming',
       date: '2026-04-02',
@@ -352,6 +354,7 @@ test('employee writes always use the current assigned department and cannot move
     const response = await apiRequest(context.app, employeeAClient, 'POST', '/documents', {
       payload: {
         reference: `ISO-WRITE-${departmentId ?? 'NULL'}`,
+        sequenceNumber: `IW-${departmentId ?? 'NULL'}`,
         title: 'محاولة إدارة غير مسموحة',
         type: 'incoming',
         date: '2026-04-02',
@@ -389,6 +392,7 @@ test('employee writes always use the current assigned department and cannot move
   const unknown = await apiRequest(context.app, employeeAClient, 'POST', '/documents', {
     payload: {
       reference: 'ISO-WRITE-UNKNOWN',
+      sequenceNumber: 'IW-UNK',
       title: 'إدارة غير موجودة',
       type: 'incoming',
       date: '2026-04-02',

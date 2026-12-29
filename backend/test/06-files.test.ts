@@ -59,7 +59,7 @@ after(async () => {
 
 async function createDocument(reference: string): Promise<string> {
   const response = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
-    payload: { reference, title: `معاملة ${reference}`, type: 'incoming', date: '2026-01-15' },
+    payload: { reference, sequenceNumber: `SQ-${reference}`, title: `معاملة ${reference}`, type: 'incoming', date: '2026-01-15' },
   });
   assert.equal(response.statusCode, 201, response.body);
   return (response.json() as { document: { id: string } }).document.id;

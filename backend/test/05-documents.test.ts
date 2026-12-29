@@ -42,7 +42,18 @@ async function createDocument(
   payload: Record<string, unknown>,
   client: AuthedClient = employeeClient,
 ): Promise<{ id: string; reference: string }> {
-  const response = await apiRequest(context.app, client, 'POST', '/documents', { payload });
+  const isOther =
+    payload.type === 'other' ||
+    payload.type === 'internal' ||
+    payload.type === 'minutes' ||
+    payload.type === 'proposal' ||
+    payload.type === 'report' ||
+    payload.type === 'other_attachments';
+  const finalPayload =
+    client === employeeClient && !isOther && payload.sequenceNumber === undefined
+      ? { sequenceNumber: `SQ-${String(payload.reference ?? 'AUTO')}`, ...payload }
+      : payload;
+  const response = await apiRequest(context.app, client, 'POST', '/documents', { payload: finalPayload });
   assert.equal(response.statusCode, 201, response.body);
   return (response.json() as { document: { id: string; reference: string } }).document;
 }
@@ -206,17 +217,64 @@ test('admin may create and clear a document department; an employee cannot choos
   assert.equal((adminCleared.json() as { document: { department: unknown } }).document.department, null);
 });
 
-test('duplicate references are rejected regardless of letter case', async () => {
-  await createDocument({ reference: 'INV-100', title: 'مرجع فريد', type: 'incoming', date: '2026-01-10' });
-
-  const duplicate = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
-    payload: { reference: 'inv-100', title: 'مكرر', type: 'incoming', date: '2026-01-11' },
+test('duplicate reference is allowed when fields differ, but exact duplicate entry is rejected for employees', async () => {
+  await createDocument({
+    reference: 'INV-100',
+    sequenceNumber: '10',
+    title: 'مرجع فريد',
+    type: 'incoming',
+    date: '2026-01-10',
+    sender: 'شركة هاتف ليبيا',
+    recipient: 'الشؤون الإدارية',
+    notes: 'ملاحظة أولى',
   });
-  assert.equal(duplicate.statusCode, 409);
-  assert.equal((duplicate.json() as { error: { code: string } }).error.code, 'duplicate_reference');
+
+  // Same reference (even different case) with different date/title/sequence IS allowed (e.g. email or next year)
+  const sameRefDifferentFields = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
+    payload: {
+      reference: 'inv-100',
+      sequenceNumber: '11',
+      title: 'مراسلة أخرى بنفس الرقم الإشاري',
+      type: 'incoming',
+      date: '2027-01-11',
+    },
+  });
+  assert.equal(sameRefDifferentFields.statusCode, 201, sameRefDifferentFields.body);
+
+  // Exact match across all fields is rejected for employees
+  const exactDuplicate = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
+    payload: {
+      reference: 'inv-100',
+      sequenceNumber: '10',
+      title: 'مرجع فريد',
+      type: 'incoming',
+      date: '2026-01-10',
+      sender: 'شركة هاتف ليبيا',
+      recipient: 'الشؤون الإدارية',
+      notes: 'ملاحظة أولى',
+    },
+  });
+  assert.equal(exactDuplicate.statusCode, 409);
+  assert.equal((exactDuplicate.json() as { error: { code: string } }).error.code, 'duplicate_document');
+
+  // Admin can bypass exact duplicate check
+  const adminBypass = await apiRequest(context.app, adminClient, 'POST', '/documents', {
+    payload: {
+      reference: 'INV-100',
+      sequenceNumber: '10',
+      title: 'مرجع فريد',
+      type: 'incoming',
+      date: '2026-01-10',
+      sender: 'شركة هاتف ليبيا',
+      recipient: 'الشؤون الإدارية',
+      notes: 'ملاحظة أولى',
+      departmentId: employeeDepartmentId,
+    },
+  });
+  assert.equal(adminBypass.statusCode, 201, adminBypass.body);
 });
 
-test('sequence number is optional text and survives create/edit/read/search/sort with leading zeros and letters', async () => {
+test('sequence number is mandatory for employees on incoming/outgoing, optional for admins, and sorts numerically', async () => {
   const created = await createDocument({
     reference: 'SEQ-001',
     sequenceNumber: '  0012/A  ',
@@ -231,13 +289,30 @@ test('sequence number is optional text and survives create/edit/read/search/sort
     '0012/A',
   );
 
-  const blank = await createDocument({
-    reference: 'SEQ-002',
-    sequenceNumber: '   ',
-    title: 'مراسلة بلا رقم تسلسل',
-    type: 'incoming',
-    date: '2026-02-02',
+  // Employee cannot omit sequence number on incoming/outgoing
+  const empBlank = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
+    payload: {
+      reference: 'SEQ-EMP-BLANK',
+      sequenceNumber: '   ',
+      title: 'محاولة بدون رقم تسلسل',
+      type: 'incoming',
+      date: '2026-02-02',
+    },
   });
+  assert.equal(empBlank.statusCode, 400);
+
+  // Admin can create incoming without sequence number
+  const blank = await createDocument(
+    {
+      reference: 'SEQ-002',
+      sequenceNumber: '   ',
+      title: 'مراسلة بلا رقم تسلسل',
+      type: 'incoming',
+      date: '2026-02-02',
+      departmentId: employeeDepartmentId,
+    },
+    adminClient,
+  );
   const blankDetail = await apiRequest(context.app, employeeClient, 'GET', `/documents/${blank.id}`);
   assert.equal(
     (blankDetail.json() as { document: { sequenceNumber: string | null } }).document.sequenceNumber,
@@ -329,7 +404,14 @@ test('sequence number is optional text and survives create/edit/read/search/sort
     ['SEQ-013', 'SEQ-001', 'SEQ-012', 'SEQ-010', 'SEQ-011', 'SEQ-002'],
   );
 
-  const cleared = await apiRequest(context.app, employeeClient, 'PATCH', `/documents/${padded.id}`, {
+  // Employee cannot clear sequenceNumber on incoming/outgoing; Admin can
+  const empCleared = await apiRequest(context.app, employeeClient, 'PATCH', `/documents/${padded.id}`, {
+    payload: { sequenceNumber: '   ' },
+  });
+  assert.equal(empCleared.statusCode, 400);
+  assert.equal((empCleared.json() as { error: { code: string } }).error.code, 'invalid_sequence_number');
+
+  const cleared = await apiRequest(context.app, adminClient, 'PATCH', `/documents/${padded.id}`, {
     payload: { sequenceNumber: '   ' },
   });
   assert.equal(cleared.statusCode, 200);
@@ -908,6 +990,7 @@ test('POST /documents/:id/history/:auditId/restore rewinds document state and de
   const createRes = await apiRequest(context.app, editorClient, 'POST', '/documents', {
     payload: {
       reference: 'REST-EDIT-1',
+      sequenceNumber: 'RE-1',
       title: 'العنوان الأول',
       type: 'outgoing',
       date: '2026-12-10',
@@ -1009,4 +1092,45 @@ test('POST /documents/:id/history/:auditId/restore rewinds document state and de
   const unassignedRes = await apiRequest(context.app, adminClient, 'GET', '/users?departmentId=none');
   assert.equal(unassignedRes.statusCode, 200);
   assert.ok((unassignedRes.json() as { total: number }).total >= 1);
+
+  // Verify target: 'point' restores to creation point cleanly and deletes newer edits
+  const p1 = await apiRequest(context.app, editorClient, 'PATCH', `/documents/${docId}`, {
+    payload: { title: 'نقطة 1' },
+  });
+  assert.equal(p1.statusCode, 200);
+  const p2 = await apiRequest(context.app, editorClient, 'PATCH', `/documents/${docId}`, {
+    payload: { title: 'نقطة 2' },
+  });
+  assert.equal(p2.statusCode, 200);
+  const histPoint = await apiRequest(context.app, editorClient, 'GET', `/documents/${docId}/history`);
+  const histEvents = (histPoint.json() as { events: Array<{ id: string; action: string }> }).events;
+  const createdEvent = histEvents.find((e) => e.action === 'document.created')!;
+  const editsDesc = histEvents.filter((e) => e.action === 'document.updated');
+  assert.equal(editsDesc.length, 2);
+
+  // Restore to point 1 (older edit) -> removes only point 2
+  const restoreToEdit1 = await apiRequest(
+    context.app,
+    editorClient,
+    'POST',
+    `/documents/${docId}/history/${editsDesc[1]!.id}/restore`,
+    { payload: { target: 'point' } },
+  );
+  assert.equal(restoreToEdit1.statusCode, 200, restoreToEdit1.body);
+  assert.equal((restoreToEdit1.json() as { deletedEventsCount: number }).deletedEventsCount, 1);
+  assert.equal((restoreToEdit1.json() as { document: { title: string; hasEdits: boolean } }).document.title, 'نقطة 1');
+  assert.equal((restoreToEdit1.json() as { document: { hasEdits: boolean } }).document.hasEdits, true);
+
+  // Restore to creation point -> removes remaining edit and clears hasEdits
+  const restoreToCreated = await apiRequest(
+    context.app,
+    editorClient,
+    'POST',
+    `/documents/${docId}/history/${createdEvent.id}/restore`,
+    { payload: { target: 'point' } },
+  );
+  assert.equal(restoreToCreated.statusCode, 200, restoreToCreated.body);
+  assert.equal((restoreToCreated.json() as { deletedEventsCount: number }).deletedEventsCount, 1);
+  assert.equal((restoreToCreated.json() as { document: { title: string; hasEdits: boolean } }).document.title, 'العنوان الأول');
+  assert.equal((restoreToCreated.json() as { document: { hasEdits: boolean } }).document.hasEdits, false);
 });
