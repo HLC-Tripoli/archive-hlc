@@ -21,6 +21,7 @@ import {
   getFileWithDocument,
   inlineContentDisposition,
   isInlinePreviewable,
+  restoreArchivedFile,
   storeAttachment,
   type StoredFileWithDocument,
 } from '../services/files.js';
@@ -371,6 +372,44 @@ export function registerFileRoutes(app: FastifyInstance, deps: FileRoutesDeps): 
         { ip: request.ip, userAgent: (request.headers['user-agent'] ?? '') || null },
       );
       return { ok: true };
+    },
+  );
+
+  app.post(
+    '/files/:id/restore',
+    { preHandler: guards.requireAuth, schema: { params: ID_PARAMS_SCHEMA } },
+    async (request, reply) => {
+      const user = request.authUser!;
+      assertPermission(user, 'attach_upload');
+      const access = resolveDocumentAccessScope(user);
+      const { id } = request.params as { id: string };
+      if (!isUuid(id)) throw ApiError.notFound('الملف غير موجود.');
+
+      const restored = await restoreArchivedFile(
+        { pool, storage },
+        {
+          fileId: id,
+          userId: user.id,
+          access,
+          assertDocTypeAllowed: (docType) =>
+            assertDepartmentPermission(user, docTypeToDeptPerm(docType)),
+        },
+      );
+
+      reply.code(200);
+      return {
+        file: {
+          id: restored.id,
+          originalName: restored.originalName,
+          mimeType: restored.mimeType,
+          sizeBytes: restored.sizeBytes,
+          checksumSha256: restored.checksumSha256,
+          createdAt: restored.createdAt,
+        },
+        restoredFromFileId: restored.restoredFromFileId,
+        removedCount: restored.removedCount,
+        deletedAuditCount: restored.deletedAuditCount,
+      };
     },
   );
 

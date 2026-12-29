@@ -198,7 +198,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         defaultSessionTtlHours: config.sessionTtlHours,
       });
       registerTicketRoutes(instance, { pool, guards, storage, config });
-      registerNotificationRoutes(instance, { pool, guards });
+      registerNotificationRoutes(instance, { pool, guards, storage, config });
       registerStatsRoutes(instance, { pool, guards });
       registerAuditRoutes(instance, { pool, guards });
       registerImportRoutes(instance, { pool, config, guards });

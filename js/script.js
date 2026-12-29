@@ -23,8 +23,8 @@
     dashboard: "الصفحة الرئيسية",
     incoming: "المراسلات الواردة",
     outgoing: "المراسلات الصادرة",
-    other: "مراسلات أخرى",
-    other_attachments: "مراسلات أخرى",
+    other: "مستندات أخرى",
+    other_attachments: "مستندات أخرى",
     archive: "الأرشيف الإلكتروني",
     departments: "الإدارات والأقسام",
     reports: "التقارير والإحصائيات",
@@ -44,14 +44,37 @@
     return res !== key ? res : (PAGE_TITLES[pageId] || pageId);
   }
 
+  var OTHER_GROUP_TYPES = [
+    "other",
+    "internal",
+    "minutes",
+    "proposal",
+    "report",
+    "plans",
+    "bill_of_quantities",
+    "final_handover",
+    "costs",
+    "field_visit_report"
+  ];
+
+  function isOtherGroupType(type) {
+    return type === "other_attachments" || OTHER_GROUP_TYPES.indexOf(type) !== -1;
+  }
+
   function getTypeLabel(type) {
     if (type === "incoming") return _t("type_incoming");
     if (type === "outgoing") return _t("type_outgoing");
     if (type === "other") return _t("type_other");
+    if (type === "internal") return _t("type_internal");
     if (type === "other_attachments") return _t("type_other_attachments");
     if (type === "minutes") return _t("type_minutes");
     if (type === "proposal") return _t("type_proposal");
     if (type === "report") return _t("type_report");
+    if (type === "plans") return _t("type_plans");
+    if (type === "bill_of_quantities") return _t("type_bill_of_quantities");
+    if (type === "final_handover") return _t("type_final_handover");
+    if (type === "costs") return _t("type_costs");
+    if (type === "field_visit_report") return _t("type_field_visit_report");
     return type || _t("none");
   }
 
@@ -77,6 +100,7 @@
     "auth.password.changed": "action_password_changed",
     "document.created": "action_document_created",
     "document.updated": "action_document_updated",
+    "document.edit_restored": "action_document_edit_restored",
     "document.deleted": "action_document_deleted",
     "document.restored": "action_document_restored",
     "file.uploaded": "action_file_uploaded",
@@ -85,6 +109,7 @@
     "file.deleted": "action_file_deleted",
     "file.archived": "action_file_archived",
     "file.replaced": "action_file_replaced",
+    "file.restored": "action_file_restored",
     "file.purged": "action_file_purged",
     "user.created": "action_user_created",
     "user.updated": "action_user_updated",
@@ -103,6 +128,10 @@
     "auth.password.changed": "تغيير كلمة المرور",
     "document.created": "تسجيل معاملة",
     "document.updated": "تعديل معاملة",
+    "document.edit_restored": "استعادة تعديل سابق",
+    "document.linked": "ربط في الدورة المستندية",
+    "document.unlinked": "فك ربط الدورة المستندية",
+    "file_type.batch_updated": "تحديث صيغ الملفات",
     "document.deleted": "حذف معاملة",
     "document.restored": "استعادة معاملة",
     "file.uploaded": "رفع مرفق",
@@ -111,6 +140,7 @@
     "file.deleted": "حذف مرفق",
     "file.archived": "أرشفة مرفق",
     "file.replaced": "استبدال مرفق",
+    "file.restored": "استعادة مرفق",
     "file.purged": "حذف مرفق نهائياً",
     "user.created": "إنشاء مستخدم",
     "user.updated": "تعديل مستخدم",
@@ -123,6 +153,9 @@
     "ticket.created": "فتح تذكرة دعم فني",
     "ticket.status_updated": "تحديث حالة تذكرة دعم",
     "ticket.message_added": "رد على تذكرة دعم",
+    "notification.broadcast_sent": "إرسال إشعار جماعي",
+    "notification.broadcast_deleted": "حذف إشعار جماعي",
+    "notification.broadcast_batch_deleted": "حذف جماعي للإشعارات",
     "import.legacy": "ترحيل بيانات من المتصفح",
     "import.backup": "استيراد نسخة احتياطية"
   };
@@ -181,6 +214,8 @@
         q: "",
         type: "",
         departmentId: "",
+        sender: "",
+        recipient: "",
         dateFrom: "",
         dateTo: "",
         sort: "createdAt",
@@ -188,7 +223,7 @@
         includeDeleted: false,
         total: 0
       },
-      users: { page: 1, pageSize: 10, q: "", role: "", isActive: "", total: 0 },
+      users: { page: 1, pageSize: 10, q: "", role: "", departmentId: "", isActive: "", total: 0 },
       audit: { page: 1, pageSize: 20, q: "", dateFrom: "", dateTo: "", total: 0 }
     };
   }
@@ -229,6 +264,18 @@
     },
     selectedDocIds: new Set(),
     selectedFileTypeExts: new Set(),
+    selectedBroadcastIds: new Set(),
+    broadcasts: [],
+    broadcastsFilter: { q: "", page: 1, pageSize: 10 },
+    broadcastsTotal: 0,
+    broadcastTargets: { departments: [], users: [] },
+    broadcastDeptModes: {},
+    broadcastSelectedUserIds: new Set(),
+    broadcastUserSearch: "",
+    broadcastUserDeptFilter: "",
+    broadcastDraftAttachments: [],
+    pendingPopupNotifications: [],
+    activePopupNotificationId: null,
     activeTicketId: null,
     tickets: [],
     notifications: [],
@@ -271,12 +318,9 @@
   }
 
   function hasAnyOtherPermission() {
-    return (
-      hasDepartmentPermission("other") ||
-      hasDepartmentPermission("minutes") ||
-      hasDepartmentPermission("proposal") ||
-      hasDepartmentPermission("report")
-    );
+    return OTHER_GROUP_TYPES.some(function (perm) {
+      return hasDepartmentPermission(perm);
+    });
   }
 
   function setFieldLabel(node, text) {
@@ -516,12 +560,44 @@
     return value.length > max ? value.slice(0, max) + "…" : value;
   }
 
+  var modalSnapshots = {};
+
+  function serializeModalFormState(id) {
+    var modal = el(id);
+    if (!modal) return "";
+    var parts = [];
+    modal.querySelectorAll("input, textarea, select").forEach(function (field) {
+      if (field.type === "file") {
+        parts.push((field.id || field.name || "file") + ":files=" + (field.files ? field.files.length : 0));
+      } else if (field.type === "checkbox" || field.type === "radio") {
+        parts.push((field.id || field.name || field.dataset.deptModalPerm || "chk") + ":" + (field.checked ? "1" : "0"));
+      } else {
+        parts.push((field.id || field.name || "inp") + ":" + String(field.value || ""));
+      }
+    });
+    return parts.join("|");
+  }
+
+  function isModalDirty(id) {
+    if (id === "documentModal" && Array.isArray(state.pendingFiles) && state.pendingFiles.length > 0) {
+      return true;
+    }
+    if (!Object.prototype.hasOwnProperty.call(modalSnapshots, id)) return false;
+    return serializeModalFormState(id) !== modalSnapshots[id];
+  }
+
   function showModal(id) {
-    el(id).classList.add("show");
+    var modal = el(id);
+    if (!modal) return;
+    modal.classList.add("show");
+    modalSnapshots[id] = serializeModalFormState(id);
   }
 
   function hideModal(id) {
-    el(id).classList.remove("show");
+    var modal = el(id);
+    if (!modal) return;
+    modal.classList.remove("show");
+    delete modalSnapshots[id];
   }
 
   function hideReferenceSuggestions() {
@@ -542,11 +618,52 @@
     }
   }
 
+  var EMAIL_REFERENCE_VALUE = "البريد الإلكتروني";
+
+  function getSelectedDocumentYear() {
+    var dateInput = el("date");
+    var raw = dateInput ? String(dateInput.value || "").trim() : "";
+    var isoMatch = raw.match(/^(\d{4})-\d{2}-\d{2}$/);
+    if (isoMatch) return parseInt(isoMatch[1], 10);
+    var dmyMatch = raw.match(/^\d{1,2}\/\d{1,2}\/(\d{4})$/);
+    if (dmyMatch) return parseInt(dmyMatch[1], 10);
+    return new Date().getFullYear();
+  }
+
+  function applyReferenceEmailState(isEmail, options) {
+    var refInput = el("reference");
+    var cb = el("referenceIsEmail");
+    if (cb) cb.checked = Boolean(isEmail);
+    if (!refInput) return;
+    if (isEmail) {
+      refInput.value = EMAIL_REFERENCE_VALUE;
+      refInput.readOnly = true;
+      refInput.classList.add("is-email-locked");
+      hideReferenceSuggestions();
+      hideReferenceWarning();
+    } else {
+      refInput.readOnly = false;
+      refInput.classList.remove("is-email-locked");
+      if (options && options.clearIfEmail && refInput.value.trim() === EMAIL_REFERENCE_VALUE) {
+        refInput.value = "";
+      }
+      if (options && options.focus) {
+        refInput.focus();
+      }
+    }
+  }
+
   var referenceHintSeq = 0;
   async function lookupReferenceHints(rawValue) {
+    var cb = el("referenceIsEmail");
+    if (cb && cb.checked) {
+      hideReferenceSuggestions();
+      hideReferenceWarning();
+      return;
+    }
     var val = String(rawValue || "").trim();
     var docType = el("documentType") ? el("documentType").value : state.documentType;
-    var isOtherGroup = docType === "other" || docType === "other_attachments" || docType === "minutes" || docType === "proposal" || docType === "report";
+    var isOtherGroup = isOtherGroupType(docType);
     if (!val || isOtherGroup) {
       hideReferenceSuggestions();
       hideReferenceWarning();
@@ -556,7 +673,8 @@
     try {
       var data = await api.get("/documents/reference-hints", {
         q: val,
-        excludeId: state.editingDocumentId || undefined
+        excludeId: state.editingDocumentId || undefined,
+        year: getSelectedDocumentYear()
       });
       if (seq !== referenceHintSeq) return;
       var hints = Array.isArray(data && data.hints) ? data.hints : [];
@@ -748,7 +866,7 @@
     document.querySelectorAll(".admin-only").forEach(function (node) {
       node.classList.toggle("is-hidden", !admin);
     });
-    var deptPerms = ["incoming", "outgoing", "other", "minutes", "proposal", "report"];
+    var deptPerms = ["incoming", "outgoing"].concat(OTHER_GROUP_TYPES);
     deptPerms.forEach(function (perm) {
       var allowed = hasDepartmentPermission(perm);
       document.querySelectorAll(".dept-perm-" + perm).forEach(function (node) {
@@ -1021,6 +1139,21 @@
     });
     archiveSelect.value = currentArchive;
     formSelect.value = currentForm;
+    var usersDeptSelect = el("usersDepartmentFilter");
+    if (usersDeptSelect) {
+      var currentUsersDept = usersDeptSelect.value;
+      usersDeptSelect.innerHTML =
+        '<option value="">' + escapeHTML(_t("all_departments")) + "</option>" +
+        '<option value="none">' + escapeHTML(_t("unassigned_dept")) + "</option>";
+      state.departments.forEach(function (department) {
+        var opt = document.createElement("option");
+        opt.value = department.id;
+        opt.textContent =
+          department.name + (department.isActive ? "" : " (" + _t("disabled") + ")");
+        usersDeptSelect.appendChild(opt);
+      });
+      usersDeptSelect.value = currentUsersDept;
+    }
     var otherAttSelect = el("other_attachmentsDeptFilter") || el("otherAttachmentsDeptFilter");
     if (otherAttSelect) {
       var curVal = otherAttSelect.value;
@@ -1101,14 +1234,19 @@
   }
 
   function openDepartmentModal(department) {
-    if (!department || !el("departmentModal")) return;
+    if (!el("departmentModal")) return;
     showFormError("deptModalError", "");
-    el("deptModalId").value = department.id;
-    el("deptModalName").value = department.name || "";
-    var deptPerms = Array.isArray(department.permissions) ? department.permissions : [];
+    var isEdit = Boolean(department && department.id);
+    if (el("deptModalTitle")) {
+      el("deptModalTitle").textContent = _t(isEdit ? "dept_modal_edit" : "dept_modal_add");
+    }
+    el("deptModalId").value = isEdit ? department.id : "";
+    el("deptModalName").value = isEdit ? (department.name || "") : "";
+    var deptPerms = isEdit && Array.isArray(department.permissions) ? department.permissions : null;
     document.querySelectorAll("[data-dept-modal-perm]").forEach(function (input) {
       var key = input.dataset.deptModalPerm;
-      input.checked = deptPerms.indexOf(key) !== -1;
+      // في وضع الإضافة الجديدة: تُفعَّل كافة الصلاحيات افتراضياً ليعدّلها المدير قبل الحفظ مباشرة.
+      input.checked = isEdit ? (deptPerms ? deptPerms.indexOf(key) !== -1 : false) : true;
     });
     showModal("departmentModal");
     el("deptModalName").focus();
@@ -1118,7 +1256,7 @@
     event.preventDefault();
     var deptId = el("deptModalId").value;
     var name = el("deptModalName").value.trim();
-    if (!deptId || !name) {
+    if (!name) {
       showFormError("deptModalError", "اسم الإدارة مطلوب.");
       return;
     }
@@ -1131,9 +1269,14 @@
     var btn = el("saveDepartmentButton");
     setBusy(btn, true, _t("saving"));
     try {
-      await api.patch("/departments/" + deptId, { name: name, permissions: permissions });
+      if (deptId) {
+        await api.patch("/departments/" + deptId, { name: name, permissions: permissions });
+        toast(_t("dept_perm_saved") || "تم تحديث بيانات وصلاحيات الإدارة بنجاح.");
+      } else {
+        await api.post("/departments", { name: name, permissions: permissions });
+        toast(_t("dept_added_success") || "تمت إضافة الإدارة بنجاح.");
+      }
       hideModal("departmentModal");
-      toast(_t("dept_perm_saved") || "تم تحديث بيانات وصلاحيات الإدارة بنجاح.");
       loadDepartmentListPage();
     } catch (error) {
       showFormError("deptModalError", errorMessage(error));
@@ -1457,7 +1600,7 @@
       if (view && view.type) {
         otherQuery.type = view.type;
       } else {
-        var allowedOtherTypes = ["other", "minutes", "proposal", "report"].filter(function (t) {
+        var allowedOtherTypes = OTHER_GROUP_TYPES.filter(function (t) {
           return hasDepartmentPermission(t);
         });
         if (hasDepartmentPermission("other")) {
@@ -1496,6 +1639,8 @@
       // department_id الحالي في قاعدة البيانات، فلا تؤثر أي حالة قديمة
       // في المتصفح ولا يمكن فرض إدارة أخرى عبر المرشِّح.
       departmentId: isAdmin() ? (view && view.departmentId) : undefined,
+      sender: (view && view.sender) || undefined,
+      recipient: (view && view.recipient) || undefined,
       dateFrom: (view && view.dateFrom) || undefined,
       dateTo: (view && view.dateTo) || undefined,
       sort: (view && view.sort) || "createdAt",
@@ -1545,9 +1690,15 @@
       el("outgoingCount").textContent = stats.outgoing;
       if (el("otherCount")) el("otherCount").textContent = stats.other || 0;
       if (el("otherOnlyCount")) el("otherOnlyCount").textContent = stats.otherOnly || 0;
+      if (el("internalCount")) el("internalCount").textContent = stats.internal || 0;
       if (el("minutesCount")) el("minutesCount").textContent = stats.minutes || 0;
       if (el("proposalCount")) el("proposalCount").textContent = stats.proposal || 0;
       if (el("reportCount")) el("reportCount").textContent = stats.report || 0;
+      if (el("plansCount")) el("plansCount").textContent = stats.plans || 0;
+      if (el("billOfQuantitiesCount")) el("billOfQuantitiesCount").textContent = stats.billOfQuantities || 0;
+      if (el("finalHandoverCount")) el("finalHandoverCount").textContent = stats.finalHandover || 0;
+      if (el("costsCount")) el("costsCount").textContent = stats.costs || 0;
+      if (el("fieldVisitReportCount")) el("fieldVisitReportCount").textContent = stats.fieldVisitReport || 0;
       el("totalCount").textContent = stats.activeDocuments;
       el("monthCount").textContent = stats.thisMonth || 0;
     } catch (error) {
@@ -1556,9 +1707,15 @@
         el("outgoingCount").textContent = "0";
         if (el("otherCount")) el("otherCount").textContent = "0";
         if (el("otherOnlyCount")) el("otherOnlyCount").textContent = "0";
+        if (el("internalCount")) el("internalCount").textContent = "0";
         if (el("minutesCount")) el("minutesCount").textContent = "0";
         if (el("proposalCount")) el("proposalCount").textContent = "0";
         if (el("reportCount")) el("reportCount").textContent = "0";
+        if (el("plansCount")) el("plansCount").textContent = "0";
+        if (el("billOfQuantitiesCount")) el("billOfQuantitiesCount").textContent = "0";
+        if (el("finalHandoverCount")) el("finalHandoverCount").textContent = "0";
+        if (el("costsCount")) el("costsCount").textContent = "0";
+        if (el("fieldVisitReportCount")) el("fieldVisitReportCount").textContent = "0";
         el("totalCount").textContent = "0";
         el("monthCount").textContent = "0";
       }
@@ -1694,7 +1851,7 @@
     if (!select) return;
     select.innerHTML = "";
     if (allowOtherSelector) {
-      var otherGroupTypes = ["other", "minutes", "proposal", "report"];
+      var otherGroupTypes = OTHER_GROUP_TYPES;
       var opts = otherGroupTypes
         .filter(function (t) { return hasDepartmentPermission(t) || t === type; })
         .map(function (t) {
@@ -1718,11 +1875,12 @@
     var isOutgoing = type === "outgoing";
     var isIncoming = type === "incoming";
     var isOther = type === "other";
+    var isInternal = type === "internal";
     var isOtherAttachments = type === "other_attachments";
     var isMinutes = type === "minutes";
     var isProposal = type === "proposal";
     var isReport = type === "report";
-    var isOtherGroup = isOther || isOtherAttachments || isMinutes || isProposal || isReport;
+    var isOtherGroup = isOtherGroupType(type);
     var admin = isAdmin();
 
     if (isEdit) {
@@ -1733,17 +1891,29 @@
       el("formTitle").textContent = _t("create_incoming_title");
     } else if (isOtherAttachments) {
       el("formTitle").textContent = _t("create_other_attachments_title");
+    } else if (isInternal) {
+      el("formTitle").textContent = _t("create_internal_title");
     } else if (isMinutes) {
       el("formTitle").textContent = _t("create_minutes_title");
     } else if (isProposal) {
       el("formTitle").textContent = _t("create_proposal_title");
     } else if (isReport) {
       el("formTitle").textContent = _t("create_report_title");
+    } else if (type === "plans") {
+      el("formTitle").textContent = _t("create_plans_title");
+    } else if (type === "bill_of_quantities") {
+      el("formTitle").textContent = _t("create_bill_of_quantities_title");
+    } else if (type === "final_handover") {
+      el("formTitle").textContent = _t("create_final_handover_title");
+    } else if (type === "costs") {
+      el("formTitle").textContent = _t("create_costs_title");
+    } else if (type === "field_visit_report") {
+      el("formTitle").textContent = _t("create_field_visit_report_title");
     } else {
       el("formTitle").textContent = _t("create_other_title");
     }
 
-    // إخفاء حقول المراسلات الرسمية عند اختيار أي نوع من "مراسلات أخرى" والاقتصار على الحقول الـ 4
+    // إخفاء حقول المراسلات الرسمية عند اختيار أي نوع من "مستندات أخرى" والاقتصار على الحقول الـ 4
     if (el("referenceFieldGroup")) el("referenceFieldGroup").hidden = isOtherGroup;
     if (el("sequenceNumberFieldGroup")) el("sequenceNumberFieldGroup").hidden = isOtherGroup;
     if (el("senderFieldGroup")) el("senderFieldGroup").hidden = isOtherGroup;
@@ -1762,7 +1932,12 @@
 
     var dateText = _t("doc_date_label");
     var titleText = _t("doc_title_label");
-    if (isMinutes) {
+    if (isOther || isOtherAttachments) {
+      titleText = _t("doc_title_other_label");
+    } else if (isInternal) {
+      dateText = _t("doc_date_internal_label");
+      titleText = _t("doc_title_internal_label");
+    } else if (isMinutes) {
       dateText = _t("doc_date_minutes_label");
       titleText = _t("doc_title_minutes_label");
     } else if (isProposal) {
@@ -1771,6 +1946,21 @@
     } else if (isReport) {
       dateText = _t("doc_date_report_label");
       titleText = _t("doc_title_report_label");
+    } else if (type === "plans") {
+      dateText = _t("doc_date_plans_label");
+      titleText = _t("doc_title_plans_label");
+    } else if (type === "bill_of_quantities") {
+      dateText = _t("doc_date_bill_of_quantities_label");
+      titleText = _t("doc_title_bill_of_quantities_label");
+    } else if (type === "final_handover") {
+      dateText = _t("doc_date_final_handover_label");
+      titleText = _t("doc_title_final_handover_label");
+    } else if (type === "costs") {
+      dateText = _t("doc_date_costs_label");
+      titleText = _t("doc_title_costs_label");
+    } else if (type === "field_visit_report") {
+      dateText = _t("doc_date_field_visit_report_label");
+      titleText = _t("doc_title_field_visit_report_label");
     }
 
     setFieldLabel(dateLabel, dateText);
@@ -1783,6 +1973,7 @@
     if (isOtherGroup) {
       setFieldLabel(refLabel, _t("doc_ref_label_optional"));
       el("reference").removeAttribute("required");
+      applyReferenceEmailState(false);
     } else if (admin) {
       setFieldLabel(refLabel, _t("doc_ref_label_optional"));
       el("reference").removeAttribute("required");
@@ -1795,12 +1986,22 @@
         : (window.I18N && window.I18N.getLanguage() === "en" ? "e.g. 2026/IN/001" : "مثال: 2026/و/001");
     }
 
+    // رقم التسلسل إلزامي في الوارد والصادر للمستخدم العادي فقط؛ المدير بلا قيود
+    var seqLabel = document.querySelector('label[for="sequenceNumber"]');
+    if (!isOtherGroup && !admin) {
+      setFieldLabel(seqLabel, _t("doc_seq_label_required"));
+      if (el("sequenceNumber")) el("sequenceNumber").setAttribute("required", "required");
+    } else {
+      setFieldLabel(seqLabel, _t("doc_seq_label"));
+      if (el("sequenceNumber")) el("sequenceNumber").removeAttribute("required");
+    }
+
     // المرفقات إلزامية للمستخدم العادي فقط؛ المدير بلا قيود
     if (attachmentsHeading) {
       setFieldLabel(attachmentsHeading, admin ? _t("doc_attachments_label_optional") : _t("doc_attachments_label"));
     }
 
-    // الملاحظات إلزامية لـ "مراسلات أخرى" للمستخدم العادي فقط؛ المدير بلا قيود
+    // الملاحظات إلزامية لـ "مستندات أخرى" للمستخدم العادي فقط؛ المدير بلا قيود
     if (isOtherGroup && !admin) {
       setFieldLabel(notesLabel, _t("doc_notes_label_required"));
       el("notes").setAttribute("required", "required");
@@ -1899,7 +2100,9 @@
     await loadDepartmentsForSelects();
 
     updateDocumentFormLabels(state.documentType, Boolean(doc));
-    el("reference").value = doc ? (doc.reference || "") : "";
+    var existingRef = doc ? (doc.reference || "") : "";
+    el("reference").value = existingRef;
+    applyReferenceEmailState(existingRef.trim() === EMAIL_REFERENCE_VALUE);
     el("sequenceNumber").value = doc && doc.sequenceNumber ? doc.sequenceNumber : "";
     el("title").value = doc ? (doc.title || "") : "";
     el("date").value = doc ? (doc.date || "") : todayString();
@@ -2380,12 +2583,7 @@
     showFormError("documentFormError", "");
     var docType = el("documentType") ? el("documentType").value : state.documentType;
     var admin = isAdmin();
-    var isOtherGroup =
-      docType === "other" ||
-      docType === "other_attachments" ||
-      docType === "minutes" ||
-      docType === "proposal" ||
-      docType === "report";
+    var isOtherGroup = isOtherGroupType(docType);
     var dateVal = el("date").value.trim();
     if (!dateVal) {
       showFormError(
@@ -2396,6 +2594,7 @@
       return;
     }
     var refVal = isOtherGroup ? "" : el("reference").value.trim();
+    var seqVal = isOtherGroup ? "" : (el("sequenceNumber") ? el("sequenceNumber").value.trim() : "");
     var titleVal = el("title").value.trim();
     var notesVal = el("notes").value.trim();
     if (!titleVal) {
@@ -2409,6 +2608,11 @@
         "الرقم الإشاري وموضوع الرسالة حقول مطلوبة."
       );
       el("reference").focus();
+      return;
+    }
+    if (!admin && !isOtherGroup && !seqVal) {
+      showFormError("documentFormError", _t("missing_seq_error"));
+      if (el("sequenceNumber")) el("sequenceNumber").focus();
       return;
     }
     if (!admin && isOtherGroup && !notesVal) {
@@ -2454,7 +2658,9 @@
     }
     // نوع المراسلة نية إنشاء صريحة من القسم الذي فتح النافذة. في التعديل
     // لا نرسله إطلاقاً كي يبقى النوع المخزَّن دون تغيير.
-    if (createMode) payload.type = docType;
+    if (createMode) {
+      payload.type = docType;
+    }
     // المدير وحده يختار الإدارة؛ أما الموظف فيفرض الخادم إدارته الحالية
     // من قاعدة البيانات، ولا نرسل قيمة محلية قد تكون قديمة.
     if (isAdmin()) payload.departmentId = el("department").value || null;
@@ -2466,13 +2672,16 @@
     setBusy(button, true, createMode && queued ? "جارٍ الحفظ ورفع المرفقات…" : "جارٍ الحفظ…");
     try {
       if (!createMode) {
-        await api.patch("/documents/" + state.editingDocumentId, payload);
+        var editedId = state.editingDocumentId;
+        await api.patch("/documents/" + editedId, payload);
         if (state.pendingFiles.length) {
-          await uploadPendingEntries(state.editingDocumentId);
+          await uploadPendingEntries(editedId);
         } else {
           toast("تم تحديث المراسلة.");
         }
+        state.editingDocumentId = null;
         refreshDocumentsAndStats();
+        await openDocumentDetail(editedId);
       } else {
         var created = await api.post("/documents", payload);
         var newDocumentId =
@@ -2616,6 +2825,53 @@
     }
   }
 
+  async function restoreArchivedFileAction(fileId, documentId) {
+    if (!isAdmin() && !hasPermission("attach_upload")) return;
+    var confirmed = await confirmDialog(_t("confirm_restore_file"));
+    if (!confirmed) return;
+    try {
+      await api.post("/files/" + encodeURIComponent(fileId) + "/restore", {});
+      toast(_t("file_restored_success"));
+      var targetDocId = documentId || state.detailDocumentId;
+      if (targetDocId && state.detailDocumentId === targetDocId) {
+        await openDocumentDetail(targetDocId, { activeTab: "history" });
+      }
+      refreshDocumentsAndStats();
+    } catch (error) {
+      toast(errorMessage(error), "error");
+    }
+  }
+
+  async function restoreDocumentEditAction(documentId, auditId, target) {
+    if (!isAdmin() && !hasPermission("edit")) return;
+    var mode = target === "point" ? "point" : target === "after" ? "after" : "before";
+    var promptKey =
+      mode === "point"
+        ? "confirm_restore_edit_point"
+        : mode === "after"
+          ? "confirm_restore_edit_after"
+          : "confirm_restore_edit_before";
+    var confirmed = await confirmDialog(_t(promptKey));
+    if (!confirmed) return;
+    try {
+      var res = await api.post(
+        "/documents/" + encodeURIComponent(documentId) + "/history/" + encodeURIComponent(auditId) + "/restore",
+        { target: mode }
+      );
+      if (res && res.status === "no_change") {
+        toast(_t("edit_restore_no_change"), "info");
+      } else {
+        toast(_t(mode === "point" ? "edit_restored_point_success" : "edit_restored_success"));
+      }
+      if (state.detailDocumentId === documentId) {
+        await openDocumentDetail(documentId, { activeTab: "history" });
+      }
+      refreshDocumentsAndStats();
+    } catch (error) {
+      toast(errorMessage(error), "error");
+    }
+  }
+
   async function openDirectDocumentPreview(docId) {
     if (!isAdmin() && !hasPermission("attach_view")) {
       toast(window.I18N && window.I18N.getLanguage() === "en" ? "You do not have permission to view attachments." : "ليس لديك صلاحية عرض المرفقات.", "error");
@@ -2718,15 +2974,19 @@
       if (auditInfo) {
         var addedBy = doc.createdByName || "—";
         var addedAt = formatDateTime(doc.createdAt);
-        var modifiedBy = doc.updatedByName || doc.createdByName || "—";
-        var modifiedAt = formatDateTime(doc.updatedAt || doc.createdAt);
-        auditInfo.innerHTML =
+        var auditHtml =
           "<div><strong>" + escapeHTML(_t("col_added_by") || "أُضيف بواسطة") + ": </strong>" +
           escapeHTML(addedBy) +
-          " <span style='opacity:0.75;'>(" + escapeHTML(addedAt) + ")</span></div>" +
-          "<div style='margin-top: 6px;'><strong>" + escapeHTML(_t("col_modified_by") || "آخر تعديل بواسطة") + ": </strong>" +
-          escapeHTML(modifiedBy) +
-          " <span style='opacity:0.75;'>(" + escapeHTML(modifiedAt) + ")</span></div>";
+          " <span style='opacity:0.75;'>(" + escapeHTML(addedAt) + ")</span></div>";
+        if (doc.hasEdits) {
+          var modifiedBy = doc.lastEditedByName || doc.updatedByName || "—";
+          var modifiedAt = formatDateTime(doc.lastEditedAt || doc.updatedAt);
+          auditHtml +=
+            "<div style='margin-top: 6px;'><strong>" + escapeHTML(_t("col_modified_by") || "آخر تعديل بواسطة") + ": </strong>" +
+            escapeHTML(modifiedBy) +
+            " <span style='opacity:0.75;'>(" + escapeHTML(modifiedAt) + ")</span></div>";
+        }
+        auditInfo.innerHTML = auditHtml;
       }
       showModal("editAttachmentModal");
     } catch (err) {
@@ -2772,7 +3032,11 @@
   function renderHistoryEventDetails(ev) {
     var details = ev && ev.details ? ev.details : null;
     if (!details) return "";
-    if (ev.action === "document.updated" && Array.isArray(details.changes) && details.changes.length) {
+    if (
+      (ev.action === "document.updated" || ev.action === "document.edit_restored") &&
+      Array.isArray(details.changes) &&
+      details.changes.length
+    ) {
       var rows = details.changes
         .map(function (change) {
           var label = getHistoryFieldLabel(change.field);
@@ -2794,14 +3058,115 @@
     var fileNoteParts = [];
     if (details.previousName && details.newName) {
       fileNoteParts.push(details.previousName + " → " + details.newName);
-    } else if (details.originalName || details.filename) {
-      fileNoteParts.push(details.originalName || details.filename);
+    } else if (details.originalName || details.filename || details.name) {
+      fileNoteParts.push(details.originalName || details.filename || details.name);
     }
     if (!fileNoteParts.length) return "";
     return '<div class="history-event-note">' + escapeHTML(fileNoteParts.join(" — ")) + "</div>";
   }
 
-  function renderArchivedFileActions(file, documentId) {
+  async function loadArchivePartyOptions() {
+    var senderSelect = el("senderFilter");
+    var recipientSelect = el("recipientFilter");
+    if (!senderSelect && !recipientSelect) return;
+    try {
+      var data = await api.get("/documents/party-options");
+      var senders = Array.isArray(data && data.senders) ? data.senders : [];
+      var recipients = Array.isArray(data && data.recipients) ? data.recipients : [];
+      if (senderSelect) {
+        var prevSender = senderSelect.value;
+        senderSelect.innerHTML = '<option value="">' + escapeHTML(_t("all_senders")) + "</option>";
+        senders.forEach(function (name) {
+          var opt = document.createElement("option");
+          opt.value = name;
+          opt.textContent = name;
+          senderSelect.appendChild(opt);
+        });
+        senderSelect.value = senders.indexOf(prevSender) !== -1 ? prevSender : "";
+      }
+      if (recipientSelect) {
+        var prevRecipient = recipientSelect.value;
+        recipientSelect.innerHTML = '<option value="">' + escapeHTML(_t("all_recipients")) + "</option>";
+        recipients.forEach(function (name) {
+          var opt = document.createElement("option");
+          opt.value = name;
+          opt.textContent = name;
+          recipientSelect.appendChild(opt);
+        });
+        recipientSelect.value = recipients.indexOf(prevRecipient) !== -1 ? prevRecipient : "";
+      }
+    } catch (error) {
+      /* تجاهل تعذّر جلب قوائم من/إلى */
+    }
+  }
+
+  function renderHistoryEventActions(ev, documentId, docDeleted, index) {
+    if (docDeleted) return "";
+    if (!isAdmin() && !hasPermission("edit")) return "";
+    // أحدث بطاقة (index === 0) لا تعرض زر استعادة؛ كل البطاقات الأقدم منها تعرض "استعادة إلى هذه النقطة".
+    if (index === 0) return "";
+    var isPointEvent =
+      ev.action === "document.created" ||
+      ev.action === "document.updated" ||
+      ev.action === "document.edit_restored";
+    if (!isPointEvent) return "";
+    return (
+      '<div class="history-event-actions">' +
+      '<button type="button" class="small-button secondary-button" data-history-action="restore-edit" data-target="point" data-audit-id="' +
+      escapeHTML(String(ev.id)) +
+      '" data-doc-id="' +
+      escapeHTML(String(documentId)) +
+      '">' +
+      escapeHTML(_t("restore_edit_point")) +
+      "</button>" +
+      "</div>"
+    );
+  }
+
+  function groupDocumentHistoryEvents(rawEvents) {
+    var list = Array.isArray(rawEvents) ? rawEvents : [];
+    var createdIdx = -1;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].action === "document.created") {
+        createdIdx = i;
+        break;
+      }
+    }
+    if (createdIdx === -1) return list;
+    var createdEv = list[createdIdx];
+    var createdTime = new Date(createdEv.createdAt).getTime();
+    var createdActor = String(createdEv.actorUsername || createdEv.actorDisplayName || "");
+    var mergedNames = [];
+    var skipIds = {};
+    for (var j = 0; j < list.length; j++) {
+      if (j === createdIdx) continue;
+      var ev = list[j];
+      if (!ev || ev.action !== "file.uploaded") continue;
+      var evActor = String(ev.actorUsername || ev.actorDisplayName || "");
+      var evTime = new Date(ev.createdAt).getTime();
+      var diff = evTime - createdTime;
+      if (evActor === createdActor && diff >= 0 && diff <= 120000) {
+        var det = ev.details || {};
+        var fname = det.originalName || det.filename || det.name || "";
+        if (fname) mergedNames.push(fname);
+        skipIds[String(ev.id)] = true;
+      }
+    }
+    if (!mergedNames.length) return list;
+    var grouped = [];
+    for (var k = 0; k < list.length; k++) {
+      var item = list[k];
+      if (skipIds[String(item.id)]) continue;
+      if (k === createdIdx) {
+        grouped.push(Object.assign({}, item, { _mergedFiles: mergedNames.reverse() }));
+      } else {
+        grouped.push(item);
+      }
+    }
+    return grouped;
+  }
+
+  function renderArchivedFileActions(file, documentId, docDeleted) {
     var actions = [];
     var canView = isAdmin() || hasPermission("attach_view");
     if (canView) {
@@ -2822,6 +3187,15 @@
           '">' + escapeHTML(_t("download")) + "</button>"
       );
     }
+    if (!docDeleted && (isAdmin() || hasPermission("attach_upload"))) {
+      actions.push(
+        '<button type="button" class="small-button secondary-button" data-file-action="restore-file" data-id="' +
+          escapeHTML(file.id) +
+          '" data-doc-id="' +
+          escapeHTML(documentId) +
+          '">' + escapeHTML(_t("restore_file")) + "</button>"
+      );
+    }
     if (isAdmin()) {
       actions.push(
         '<button type="button" class="small-button delete-button" data-file-action="purge-file" data-id="' +
@@ -2834,25 +3208,33 @@
     return actions.join("");
   }
 
-  function renderDocumentHistoryContent(panel, documentId, data) {
-    var events = data && Array.isArray(data.events) ? data.events : [];
+  function renderDocumentHistoryContent(panel, documentId, data, docDeleted) {
+    var events = groupDocumentHistoryEvents(data && Array.isArray(data.events) ? data.events : []);
     var archivedFiles = data && Array.isArray(data.archivedFiles) ? data.archivedFiles : [];
 
     var eventsHtml = events.length
       ? '<div class="history-timeline">' +
         events
-          .map(function (ev) {
+          .map(function (ev, idx) {
             var actor = ev.actorDisplayName || ev.actorUsername || "—";
+            var hasMergedFiles = Array.isArray(ev._mergedFiles) && ev._mergedFiles.length > 0;
+            var actionTitle = hasMergedFiles
+              ? _t("action_document_created_with_file")
+              : getActionLabel(ev.action);
+            var detailsHtml = hasMergedFiles
+              ? '<div class="history-event-note">📎 ' + escapeHTML(ev._mergedFiles.join("، ")) + "</div>"
+              : renderHistoryEventDetails(ev);
             return (
               '<div class="history-event-card">' +
               '<div class="history-event-header">' +
-              '<span class="history-event-action">' + escapeHTML(getActionLabel(ev.action)) + "</span>" +
+              '<span class="history-event-action">' + escapeHTML(actionTitle) + "</span>" +
               '<span class="history-event-time">' + escapeHTML(formatDateTime(ev.createdAt)) + "</span>" +
               "</div>" +
               '<div class="history-event-meta"><span class="history-event-actor">' +
               escapeHTML(actor) +
               "</span></div>" +
-              renderHistoryEventDetails(ev) +
+              detailsHtml +
+              renderHistoryEventActions(ev, documentId, docDeleted, idx) +
               "</div>"
             );
           })
@@ -2886,7 +3268,7 @@
               '<span class="history-archived-meta">' + escapeHTML(archivedInfo) + "</span>" +
               "</div>" +
               '<div class="action-buttons">' +
-              renderArchivedFileActions(file, documentId) +
+              renderArchivedFileActions(file, documentId, docDeleted) +
               "</div></div>"
             );
           })
@@ -2905,15 +3287,16 @@
       "</div>";
   }
 
-  async function loadDocumentHistory(documentId, panel, forceReload) {
+  async function loadDocumentHistory(documentId, panel, forceReload, docDeleted) {
     if (!panel) return;
+    var isDeleted = typeof docDeleted === "boolean" ? docDeleted : Boolean(state.detailDocumentDeleted);
     if (!forceReload && panel.dataset.loadedFor === String(documentId)) return;
     renderLoading(panel, _t("history_loading"));
     try {
       var data = await api.get("/documents/" + encodeURIComponent(documentId) + "/history");
       if (state.detailDocumentId !== documentId) return;
       panel.dataset.loadedFor = String(documentId);
-      renderDocumentHistoryContent(panel, documentId, data);
+      renderDocumentHistoryContent(panel, documentId, data, isDeleted);
     } catch (error) {
       if (state.detailDocumentId !== documentId) return;
       delete panel.dataset.loadedFor;
@@ -2921,7 +3304,8 @@
     }
   }
 
-  async function openDocumentDetail(documentId) {
+  async function openDocumentDetail(documentId, options) {
+    var desiredTab = options && options.activeTab ? options.activeTab : "details";
     var container = el("detailContent");
     state.detailDocumentId = documentId;
     renderLoading(container, _t("loading"));
@@ -2931,6 +3315,7 @@
       var data = await api.get("/documents/" + documentId);
       var doc = data.document;
       var deleted = Boolean(doc.deletedAt);
+      state.detailDocumentDeleted = deleted;
       var isOtherAtt = doc.type === "other_attachments";
       var detailTitlePrefix = window.I18N && window.I18N.getLanguage() === "en"
         ? (isOtherAtt ? "Attachment Details: " : "Document Details ")
@@ -2944,19 +3329,22 @@
           [_t("col_attachment_name") || "اسم المرفق / المستند", doc.title || "—"],
           [_t("field_dept"), doc.department ? doc.department.name : _t("unspecified")],
           [_t("field_created_at"), formatDateTime(doc.createdAt)],
-          [_t("col_added_by") || "أُضيف بواسطة", doc.createdByName || "—"],
-          [_t("col_modified_date") || "تاريخ آخر تعديل", formatDateTime(doc.updatedAt || doc.createdAt)],
-          [_t("col_modified_by") || "آخر تعديل بواسطة", doc.updatedByName || doc.createdByName || "—"]
+          [_t("col_added_by") || "أُضيف بواسطة", doc.createdByName || "—"]
         ];
+        if (doc.hasEdits) {
+          fields.push([_t("col_modified_date") || "تاريخ آخر تعديل", formatDateTime(doc.lastEditedAt || doc.updatedAt)]);
+          fields.push([_t("col_modified_by") || "آخر تعديل بواسطة", doc.lastEditedByName || doc.updatedByName || "—"]);
+        }
       } else {
-        var isOtherSimple =
-          doc.type === "other" ||
-          doc.type === "minutes" ||
-          doc.type === "proposal" ||
-          doc.type === "report";
+        var isOtherSimple = OTHER_GROUP_TYPES.indexOf(doc.type) !== -1;
         var subjectFieldLabel = _t("field_subject");
         var dateFieldLabel = _t("field_date");
-        if (doc.type === "minutes") {
+        if (doc.type === "other" || doc.type === "other_attachments") {
+          subjectFieldLabel = _t("doc_title_other_label").replace(/\s*\*$/, "");
+        } else if (doc.type === "internal") {
+          subjectFieldLabel = _t("doc_title_internal_label").replace(/\s*\*$/, "");
+          dateFieldLabel = _t("doc_date_internal_label").replace(/\s*\*$/, "");
+        } else if (doc.type === "minutes") {
           subjectFieldLabel = _t("doc_title_minutes_label").replace(/\s*\*$/, "");
           dateFieldLabel = _t("doc_date_minutes_label").replace(/\s*\*$/, "");
         } else if (doc.type === "proposal") {
@@ -2965,6 +3353,21 @@
         } else if (doc.type === "report") {
           subjectFieldLabel = _t("doc_title_report_label").replace(/\s*\*$/, "");
           dateFieldLabel = _t("doc_date_report_label").replace(/\s*\*$/, "");
+        } else if (doc.type === "plans") {
+          subjectFieldLabel = _t("doc_title_plans_label").replace(/\s*\*$/, "");
+          dateFieldLabel = _t("doc_date_plans_label").replace(/\s*\*$/, "");
+        } else if (doc.type === "bill_of_quantities") {
+          subjectFieldLabel = _t("doc_title_bill_of_quantities_label").replace(/\s*\*$/, "");
+          dateFieldLabel = _t("doc_date_bill_of_quantities_label").replace(/\s*\*$/, "");
+        } else if (doc.type === "final_handover") {
+          subjectFieldLabel = _t("doc_title_final_handover_label").replace(/\s*\*$/, "");
+          dateFieldLabel = _t("doc_date_final_handover_label").replace(/\s*\*$/, "");
+        } else if (doc.type === "costs") {
+          subjectFieldLabel = _t("doc_title_costs_label").replace(/\s*\*$/, "");
+          dateFieldLabel = _t("doc_date_costs_label").replace(/\s*\*$/, "");
+        } else if (doc.type === "field_visit_report") {
+          subjectFieldLabel = _t("doc_title_field_visit_report_label").replace(/\s*\*$/, "");
+          dateFieldLabel = _t("doc_date_field_visit_report_label").replace(/\s*\*$/, "");
         }
         fields = [];
         if (!isOtherSimple || doc.reference) {
@@ -2989,10 +3392,12 @@
         fields = fields.concat([
           [_t("field_notes"), doc.notes || "—"],
           [_t("field_created_by"), doc.createdByName || "—"],
-          [_t("field_created_at"), formatDateTime(doc.createdAt)],
-          [_t("field_updated_by"), doc.updatedByName || "—"],
-          [_t("field_updated_at"), formatDateTime(doc.updatedAt)]
+          [_t("field_created_at"), formatDateTime(doc.createdAt)]
         ]);
+        if (doc.hasEdits) {
+          fields.push([_t("field_updated_by"), doc.lastEditedByName || doc.updatedByName || "—"]);
+          fields.push([_t("field_updated_at"), formatDateTime(doc.lastEditedAt || doc.updatedAt)]);
+        }
       }
       if (deleted) {
         fields.push([_t("field_deleted_by"), doc.deletedByName || "—"]);
@@ -3047,21 +3452,26 @@
       var tabButtons = container.querySelectorAll("[data-detail-tab]");
       var detailsPanel = el("detailTabPanelDetails");
       var historyPanel = el("detailHistoryPanel");
+      function activateDetailTab(targetTab) {
+        tabButtons.forEach(function (btn) {
+          var active = btn.dataset.detailTab === targetTab;
+          btn.classList.toggle("active", active);
+          btn.setAttribute("aria-selected", active ? "true" : "false");
+        });
+        if (detailsPanel) detailsPanel.hidden = targetTab !== "details";
+        if (historyPanel) historyPanel.hidden = targetTab !== "history";
+        if (targetTab === "history") {
+          loadDocumentHistory(documentId, historyPanel, desiredTab === "history", deleted);
+        }
+      }
       tabButtons.forEach(function (tabBtn) {
         tabBtn.addEventListener("click", function () {
-          var targetTab = tabBtn.dataset.detailTab;
-          tabButtons.forEach(function (btn) {
-            var active = btn.dataset.detailTab === targetTab;
-            btn.classList.toggle("active", active);
-            btn.setAttribute("aria-selected", active ? "true" : "false");
-          });
-          if (detailsPanel) detailsPanel.hidden = targetTab !== "details";
-          if (historyPanel) historyPanel.hidden = targetTab !== "history";
-          if (targetTab === "history") {
-            loadDocumentHistory(documentId, historyPanel, false);
-          }
+          activateDetailTab(tabBtn.dataset.detailTab);
         });
       });
+      if (desiredTab && desiredTab !== "details") {
+        activateDetailTab(desiredTab);
+      }
 
       var actions = [];
       if (!deleted && (isAdmin() || hasPermission("share"))) {
@@ -3189,13 +3599,14 @@
       var data = await api.get("/users", {
         q: (view && view.q) || undefined,
         role: (view && view.role) || undefined,
+        departmentId: (view && view.departmentId) || undefined,
         isActive: !view || view.isActive === "" ? undefined : view.isActive,
         page: (view && view.page) || 1,
         pageSize: (view && view.pageSize) || 10
       });
       view.total = data.total;
       view.page = data.page;
-      if (!view.q && !view.role && (view.isActive === "" || view.isActive === undefined)) {
+      if (!view.q && !view.role && !view.departmentId && (view.isActive === "" || view.isActive === undefined)) {
         state.totalUsersCount = data.total;
       }
       var totalCountEl = el("usersTotalCount");
@@ -3635,6 +4046,12 @@
         : "";
       return "تعديل بيانات المعاملة" + docContext + fieldNames;
     }
+    if (act === "document.edit_restored") {
+      var restoredFields = Array.isArray(d.changedFields) && d.changedFields.length
+        ? " — الحقول: " + d.changedFields.map(getHistoryFieldLabel).join("، ")
+        : "";
+      return "استعادة تعديل سابق" + docContext + restoredFields;
+    }
     if (act === "document.deleted") {
       return "حذف المعاملة" + docContext;
     }
@@ -3657,6 +4074,9 @@
     if (act === "file.replaced") {
       var pair = (d.oldName || d.previousName || "ملف") + " ← " + (d.newName || fileName || "ملف");
       return "استبدال ملف مرفق: " + pair + docContext;
+    }
+    if (act === "file.restored") {
+      return "استعادة نسخة سابقة لمرفق: " + (fileName || "ملف") + docContext;
     }
     if (act === "file.archived" || act === "file.deleted") {
       return "أرشفة/حذف ملف مرفق: " + (fileName || "ملف") + docContext;
@@ -3703,6 +4123,12 @@
         ? "تعديل إعدادات النظام (" + settingParts.join(" — ") + ")"
         : "تعديل إعدادات النظام";
     }
+    if (act === "document.linked") {
+      return "ربط معاملة في الدورة المستندية" + (d.relationNote ? " (" + d.relationNote + ")" : "");
+    }
+    if (act === "document.unlinked") {
+      return "فك ارتباط معاملة من الدورة المستندية";
+    }
     if (act === "file_type.batch_updated") {
       var exts = Array.isArray(d.extensions) ? d.extensions.join(", ") : "";
       return "تحديث جماعي لصيغ الملفات (" + (d.action || "") + (exts ? ": " + exts : "") + ")";
@@ -3716,6 +4142,15 @@
     }
     if (act === "ticket.message_added") {
       return "إضافة رد ومحادثة على تذكرة الدعم";
+    }
+    if (act === "notification.broadcast_sent") {
+      return "إرسال إشعار جماعي: " + (d.title || "") + " (" + (d.recipientCount || 0) + " مستلم)";
+    }
+    if (act === "notification.broadcast_deleted") {
+      return "حذف إشعار جماعي: " + (d.title || "");
+    }
+    if (act === "notification.broadcast_batch_deleted") {
+      return "حذف جماعي لعدد " + (d.deletedCount || 0) + " إشعار";
     }
 
     var fallback = getActionLabel(act);
@@ -4302,6 +4737,7 @@
     if (isAdmin()) {
       loadSystemSettings();
       loadSettingsFileTypes();
+      loadBroadcastHistory();
     }
   }
 
@@ -4633,11 +5069,15 @@
       loadDocumentsView("other");
     } else if (pageId === "archive") {
       loadDepartmentsForSelects();
+      loadArchivePartyOptions();
       loadDocumentsView("archive");
     } else if (pageId === "departments") {
       loadDepartmentListPage();
     } else if (pageId === "users") {
-      if (isAdmin()) loadUsers();
+      if (isAdmin()) {
+        loadDepartmentsForSelects();
+        loadUsers();
+      }
     } else if (pageId === "audit") {
       if (isAdmin()) loadAudit();
     } else if (pageId === "settings") {
@@ -4814,11 +5254,357 @@
     switch (type) {
       case "ticket":
         return "🎫";
+      case "broadcast":
+        return "📢";
       case "document":
         return "📄";
       default:
         return "🔔";
     }
+  }
+
+  function isSafeMarkdownLinkUrl(rawUrl) {
+    var trimmed = String(rawUrl || "").trim();
+    if (!trimmed) return false;
+    if (/^\/api\/v1\/notifications\/broadcast-images\/[0-9a-f-]{36}$/i.test(trimmed)) return true;
+    return /^(https?:\/\/|mailto:)/i.test(trimmed);
+  }
+
+  function isSafeMarkdownImageUrl(rawUrl) {
+    var trimmed = String(rawUrl || "").trim();
+    if (!trimmed) return false;
+    if (/^\/api\/v1\/notifications\/broadcast-images\/[0-9a-f-]{36}$/i.test(trimmed)) return true;
+    return /^https?:\/\//i.test(trimmed);
+  }
+
+  function renderMarkdownInline(escapedText) {
+    var tokens = [];
+    var text = escapedText.replace(/`([^`\n]+)`/g, function (_, code) {
+      var idx = tokens.length;
+      tokens.push("<code>" + code + "</code>");
+      return "\x00MDTOK" + idx + "\x00";
+    });
+    // Images: ![alt](url)
+    text = text.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, function (_, alt, rawUrl) {
+      var unescapedUrl = rawUrl.replace(/&amp;/g, "&");
+      if (!isSafeMarkdownImageUrl(unescapedUrl)) return alt || "";
+      var idx = tokens.length;
+      tokens.push(
+        '<img src="' + escapeHTML(unescapedUrl) + '" alt="' + alt + '" class="md-inline-image" data-md-preview-img="1" data-md-img-name="' + alt + '" loading="lazy" />'
+      );
+      return "\x00MDTOK" + idx + "\x00";
+    });
+    // Links: [label](url)
+    text = text.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function (_, label, rawUrl) {
+      var unescapedUrl = rawUrl.replace(/&amp;/g, "&");
+      if (!isSafeMarkdownLinkUrl(unescapedUrl)) return label;
+      var idx = tokens.length;
+      tokens.push(
+        '<a href="' + escapeHTML(unescapedUrl) + '" target="_blank" rel="noopener noreferrer">' + label + "</a>"
+      );
+      return "\x00MDTOK" + idx + "\x00";
+    });
+    text = text.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+    text = text.replace(/__([^_\n]+)__/g, "<strong>$1</strong>");
+    text = text.replace(/~~([^~\n]+)~~/g, "<del>$1</del>");
+    text = text.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
+    text = text.replace(/(^|[^_])_([^_\n]+)_(?!_)/g, "$1<em>$2</em>");
+    return text.replace(/\x00MDTOK(\d+)\x00/g, function (_, i) {
+      return tokens[Number(i)] || "";
+    });
+  }
+
+  function renderMarkdownSafe(raw) {
+    var src = String(raw || "").replace(/\r\n?/g, "\n");
+    if (!src.trim()) return "";
+    // Extract fenced code blocks before line parsing
+    var codeBlocks = [];
+    src = src.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, function (_, lang, code) {
+      var idx = codeBlocks.length;
+      codeBlocks.push("<pre><code>" + escapeHTML(code.replace(/\n$/, "")) + "</code></pre>");
+      return "\n\x00MDBLOCK" + idx + "\x00\n";
+    });
+
+    var lines = src.split("\n");
+    var html = [];
+    var i = 0;
+
+    function isTableDivider(line) {
+      return /^\|?[\s:|-]+\|[\s:|-]*$/.test(line.trim()) && line.indexOf("-") !== -1;
+    }
+    function splitTableRow(line) {
+      var cleaned = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+      return cleaned.split("|").map(function (c) { return c.trim(); });
+    }
+
+    while (i < lines.length) {
+      var line = lines[i];
+      var trimmed = line.trim();
+      if (!trimmed) {
+        i += 1;
+        continue;
+      }
+      var blockMatch = trimmed.match(/^\x00MDBLOCK(\d+)\x00$/);
+      if (blockMatch) {
+        html.push(codeBlocks[Number(blockMatch[1])] || "");
+        i += 1;
+        continue;
+      }
+      // Horizontal rule
+      if (/^(?:---+|\*\*\*+|___+)$/.test(trimmed)) {
+        html.push("<hr />");
+        i += 1;
+        continue;
+      }
+      // Heading
+      var headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/);
+      if (headingMatch) {
+        var lvl = headingMatch[1].length;
+        html.push("<h" + lvl + ">" + renderMarkdownInline(escapeHTML(headingMatch[2])) + "</h" + lvl + ">");
+        i += 1;
+        continue;
+      }
+      // Blockquote
+      if (/^>\s?/.test(trimmed)) {
+        var qLines = [];
+        while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+          qLines.push(renderMarkdownInline(escapeHTML(lines[i].trim().replace(/^>\s?/, ""))));
+          i += 1;
+        }
+        html.push("<blockquote>" + qLines.join("<br />") + "</blockquote>");
+        continue;
+      }
+      // Table
+      if (trimmed.indexOf("|") !== -1 && i + 1 < lines.length && isTableDivider(lines[i + 1])) {
+        var headers = splitTableRow(trimmed);
+        i += 2;
+        var thead = "<thead><tr>" + headers.map(function (h) {
+          return "<th>" + renderMarkdownInline(escapeHTML(h)) + "</th>";
+        }).join("") + "</tr></thead>";
+        var tbodyRows = [];
+        while (i < lines.length && lines[i].trim().indexOf("|") !== -1) {
+          var cells = splitTableRow(lines[i].trim());
+          tbodyRows.push("<tr>" + headers.map(function (_, colIdx) {
+            return "<td>" + renderMarkdownInline(escapeHTML(cells[colIdx] || "")) + "</td>";
+          }).join("") + "</tr>");
+          i += 1;
+        }
+        html.push("<table>" + thead + "<tbody>" + tbodyRows.join("") + "</tbody></table>");
+        continue;
+      }
+      // Unordered / task list
+      if (/^[-*+]\s+/.test(trimmed)) {
+        var ulItems = [];
+        while (i < lines.length && /^[-*+]\s+/.test(lines[i].trim())) {
+          var content = lines[i].trim().replace(/^[-*+]\s+/, "");
+          var taskMatch = content.match(/^\[([ xX])\]\s+(.*)$/);
+          if (taskMatch) {
+            var checked = taskMatch[1].toLowerCase() === "x" ? " checked" : "";
+            ulItems.push('<li><input type="checkbox" class="md-task-box" disabled' + checked + " />" + renderMarkdownInline(escapeHTML(taskMatch[2])) + "</li>");
+          } else {
+            ulItems.push("<li>" + renderMarkdownInline(escapeHTML(content)) + "</li>");
+          }
+          i += 1;
+        }
+        html.push("<ul>" + ulItems.join("") + "</ul>");
+        continue;
+      }
+      // Ordered list
+      if (/^\d+\.\s+/.test(trimmed)) {
+        var olItems = [];
+        while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+          olItems.push("<li>" + renderMarkdownInline(escapeHTML(lines[i].trim().replace(/^\d+\.\s+/, ""))) + "</li>");
+          i += 1;
+        }
+        html.push("<ol>" + olItems.join("") + "</ol>");
+        continue;
+      }
+      // Paragraph
+      var pLines = [];
+      while (
+        i < lines.length &&
+        lines[i].trim() !== "" &&
+        !/^\x00MDBLOCK(\d+)\x00$/.test(lines[i].trim()) &&
+        !/^(#{1,6})\s+/.test(lines[i].trim()) &&
+        !/^>\s?/.test(lines[i].trim()) &&
+        !/^[-*+]\s+/.test(lines[i].trim()) &&
+        !/^\d+\.\s+/.test(lines[i].trim()) &&
+        !/^(?:---+|\*\*\*+|___+)$/.test(lines[i].trim())
+      ) {
+        pLines.push(renderMarkdownInline(escapeHTML(lines[i])));
+        i += 1;
+      }
+      html.push("<p>" + pLines.join("<br />") + "</p>");
+    }
+    return html.join("");
+  }
+
+  function stripMarkdownPlain(raw) {
+    return String(raw || "")
+      .replace(/```[\s\S]*?```/g, " ")
+      .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/^[#>*\-+\d.]+\s+/gm, "")
+      .replace(/[`*_~]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function renderBroadcastGallery(galleryEl, bodyText, attachments) {
+    if (!galleryEl) return;
+    var list = Array.isArray(attachments) ? attachments : [];
+    var text = String(bodyText || "");
+    var nonInline = list.filter(function (att) {
+      return att && att.url && text.indexOf(att.url) === -1;
+    });
+    if (!nonInline.length) {
+      galleryEl.innerHTML = "";
+      galleryEl.hidden = true;
+      return;
+    }
+    galleryEl.innerHTML = nonInline
+      .map(function (att) {
+        return (
+          '<img src="' + escapeHTML(att.url) + '" alt="' + escapeHTML(att.name || "") +
+          '" class="notif-gallery-img" data-md-preview-img="1" data-md-img-name="' +
+          escapeHTML(att.name || "") + '" loading="lazy" />'
+        );
+      })
+      .join("");
+    galleryEl.hidden = false;
+  }
+
+  function getBroadcastAudienceLabel(audience) {
+    if (audience === "employees") return _t("broadcast_audience_employees");
+    if (audience === "admins") return _t("broadcast_audience_admins");
+    if (audience === "departments") return _t("broadcast_audience_departments");
+    if (audience === "users") return _t("broadcast_audience_users");
+    return _t("broadcast_audience_all");
+  }
+
+  function showAnnouncementPopupItem(item, totalPending) {
+    var modal = el("announcementPopupModal");
+    if (!modal || !item) return;
+    state.activePopupNotificationId = item.id;
+    if (el("announcementPopupTitle")) {
+      el("announcementPopupTitle").textContent = item.title || _t("announcement_popup_badge");
+    }
+    var metaParts = [];
+    if (item.actorName) {
+      metaParts.push("<span>" + escapeHTML(_t("notif_sent_by", { name: item.actorName })) + "</span>");
+    }
+    if (item.metadata && item.metadata.audience) {
+      metaParts.push('<span class="broadcast-audience-badge">' + escapeHTML(getBroadcastAudienceLabel(item.metadata.audience)) + "</span>");
+    }
+    if (item.createdAt) {
+      metaParts.push("<span>" + escapeHTML(formatDateTime(item.createdAt)) + "</span>");
+    }
+    if (el("announcementPopupMeta")) {
+      el("announcementPopupMeta").innerHTML = metaParts.join("");
+      el("announcementPopupMeta").hidden = metaParts.length === 0;
+    }
+    if (el("announcementPopupBody")) {
+      el("announcementPopupBody").innerHTML = renderMarkdownSafe(item.body || "");
+    }
+    renderBroadcastGallery(el("announcementPopupGallery"), item.body || "", item.attachments || []);
+    var counter = el("announcementPopupCounter");
+    if (counter) {
+      if (totalPending > 1) {
+        counter.textContent = _t("announcement_counter", { current: 1, total: totalPending });
+        counter.hidden = false;
+      } else {
+        counter.hidden = true;
+      }
+    }
+    showModal("announcementPopupModal");
+  }
+
+  function maybeShowNextAnnouncementPopup() {
+    if (!state.user) return;
+    var modal = el("announcementPopupModal");
+    if (!modal) return;
+    var queue = Array.isArray(state.pendingPopupNotifications) ? state.pendingPopupNotifications : [];
+    if (!queue.length) {
+      state.activePopupNotificationId = null;
+      return;
+    }
+    if (modal.classList.contains("show") && state.activePopupNotificationId) {
+      return;
+    }
+    showAnnouncementPopupItem(queue[0], queue.length);
+  }
+
+  async function dismissActiveAnnouncementPopup() {
+    var activeId = state.activePopupNotificationId;
+    if (!activeId) {
+      hideModal("announcementPopupModal");
+      return;
+    }
+    var btn = el("announcementPopupDismissBtn");
+    if (btn) btn.disabled = true;
+    try {
+      var res = await api.post("/notifications/" + encodeURIComponent(activeId) + "/dismiss-popup");
+      state.pendingPopupNotifications = (state.pendingPopupNotifications || []).filter(function (n) {
+        return n.id !== activeId;
+      });
+      state.notifications = (state.notifications || []).map(function (n) {
+        return n.id === activeId ? Object.assign({}, n, { isRead: true }) : n;
+      });
+      if (res && typeof res.unreadCount === "number") {
+        state.unreadNotificationsCount = res.unreadCount;
+      }
+      var badge = el("notificationsBadge");
+      if (badge) {
+        if (state.unreadNotificationsCount > 0) {
+          badge.textContent = state.unreadNotificationsCount > 99 ? "99+" : state.unreadNotificationsCount;
+          badge.classList.remove("is-hidden");
+        } else {
+          badge.classList.add("is-hidden");
+        }
+      }
+      renderNotificationsDropdown();
+      state.activePopupNotificationId = null;
+      hideModal("announcementPopupModal");
+      maybeShowNextAnnouncementPopup();
+    } catch (err) {
+      toast(errorMessage(err), "error");
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function openNotificationViewModal(opts) {
+    var modal = el("notificationViewModal");
+    if (!modal) return;
+    var dropdown = el("notificationsDropdown");
+    var bellBtn = el("notificationsBellBtn");
+    if (dropdown && !dropdown.classList.contains("is-hidden")) {
+      dropdown.classList.add("is-hidden");
+      if (bellBtn) bellBtn.setAttribute("aria-expanded", "false");
+    }
+    var icon = getNotificationIcon(opts.type || "broadcast");
+    if (el("notifViewTitle")) {
+      el("notifViewTitle").textContent = icon + " " + (opts.title || _t("notifications_title"));
+    }
+    var metaParts = [];
+    if (opts.senderName) {
+      metaParts.push("<span>" + escapeHTML(_t("notif_sent_by", { name: opts.senderName })) + "</span>");
+    }
+    if (opts.audience) {
+      metaParts.push('<span class="broadcast-audience-badge">' + escapeHTML(getBroadcastAudienceLabel(opts.audience)) + "</span>");
+    }
+    if (opts.createdAt) {
+      metaParts.push("<span>" + escapeHTML(formatDateTime(opts.createdAt)) + "</span>");
+    }
+    if (el("notifViewMeta")) {
+      el("notifViewMeta").innerHTML = metaParts.join("");
+      el("notifViewMeta").hidden = metaParts.length === 0;
+    }
+    if (el("notifViewBody")) {
+      el("notifViewBody").innerHTML = renderMarkdownSafe(opts.body || "");
+    }
+    renderBroadcastGallery(el("notifViewGallery"), opts.body || "", opts.attachments || []);
+    showModal("notificationViewModal");
   }
 
   function sendBrowserNotification(title, body, link) {
@@ -4875,6 +5661,7 @@
       var unreadCount = typeof res.unreadCount === "number" ? res.unreadCount : 0;
       state.unreadNotificationsCount = unreadCount;
       state.notifications = newItems;
+      state.pendingPopupNotifications = Array.isArray(res.pendingPopups) ? res.pendingPopups : [];
 
       // Update Bell Badge
       var badge = el("notificationsBadge");
@@ -4905,6 +5692,7 @@
       });
 
       renderNotificationsDropdown();
+      maybeShowNextAnnouncementPopup();
     } catch (e) {
       /* ignore network poll errors */
     }
@@ -4924,12 +5712,19 @@
       var unreadClass = item.isRead ? "" : " unread";
       var icon = getNotificationIcon(item.type);
       var timeStr = formatRelativeTime(item.createdAt);
+      var hasImages =
+        (Array.isArray(item.attachments) && item.attachments.length > 0) ||
+        Boolean(item.metadata && item.metadata.hasImages);
+      var imgBadge = hasImages
+        ? ' <span class="notif-img-badge" title="' + escapeHTML(_t("md_images_badge")) + '">📷</span>'
+        : "";
+      var plainBody = stripMarkdownPlain(item.body || "");
       html +=
         '<div class="notification-item' + unreadClass + '" data-id="' + escapeHTML(item.id) + '" data-link="' + escapeHTML(item.link || "") + '">' +
         '  <span class="notification-icon" aria-hidden="true">' + icon + '</span>' +
         '  <div class="notification-content">' +
-        '    <div class="notification-item-title">' + escapeHTML(item.title) + '</div>' +
-        '    <div class="notification-item-body">' + escapeHTML(item.body) + '</div>' +
+        '    <div class="notification-item-title">' + escapeHTML(item.title) + imgBadge + '</div>' +
+        '    <div class="notification-item-body">' + escapeHTML(plainBody) + '</div>' +
         '    <div class="notification-item-time">' + escapeHTML(timeStr) + '</div>' +
         '  </div>' +
         '  <div class="notification-item-actions">' +
@@ -4960,10 +5755,10 @@
         if (e.target.closest(".notification-delete-btn")) return;
         var id = itemEl.getAttribute("data-id");
         var link = itemEl.getAttribute("data-link");
+        var itemObj = state.notifications.find(function (n) { return n.id === id; });
         if (id) {
           try {
             await api.patch("/notifications/" + id + "/read");
-            var itemObj = state.notifications.find(function (n) { return n.id === id; });
             if (itemObj) itemObj.isRead = true;
             if (state.unreadNotificationsCount > 0) {
               state.unreadNotificationsCount--;
@@ -4986,6 +5781,16 @@
         }
         if (link) {
           handleNotificationNavigation(link);
+        } else if (itemObj) {
+          openNotificationViewModal({
+            type: itemObj.type,
+            title: itemObj.title,
+            body: itemObj.body,
+            attachments: itemObj.attachments || [],
+            senderName: itemObj.actorName || null,
+            audience: itemObj.metadata && itemObj.metadata.audience ? itemObj.metadata.audience : null,
+            createdAt: itemObj.createdAt
+          });
         }
       });
     });
@@ -5044,6 +5849,785 @@
     }
   }
 
+  function updateBroadcastsBatchBar() {
+    var bar = el("broadcastsBatchBar");
+    var countEl = el("broadcastsSelectedCount");
+    var size = state.selectedBroadcastIds.size;
+    if (countEl) countEl.textContent = String(size);
+    if (bar) bar.hidden = size === 0;
+  }
+
+  function collectBroadcastTargetSelection() {
+    var audience = el("broadcastAudience") ? el("broadcastAudience").value : "all";
+    var departmentIds = [];
+    var userIds = [];
+    if (audience === "departments") {
+      Object.keys(state.broadcastDeptModes || {}).forEach(function (deptId) {
+        if (state.broadcastDeptModes[deptId] === "all") {
+          departmentIds.push(deptId);
+        }
+      });
+      state.broadcastSelectedUserIds.forEach(function (uid) {
+        userIds.push(uid);
+      });
+    } else if (audience === "users") {
+      state.broadcastSelectedUserIds.forEach(function (uid) {
+        userIds.push(uid);
+      });
+    }
+    return {
+      audience: audience,
+      departmentIds: departmentIds,
+      userIds: userIds
+    };
+  }
+
+  function updateBroadcastTargetSummary() {
+    var summaryEl = el("broadcastTargetSummary");
+    if (!summaryEl) return;
+    var sel = collectBroadcastTargetSelection();
+    if (sel.audience !== "departments" && sel.audience !== "users") {
+      summaryEl.textContent = "";
+      return;
+    }
+    var users = (state.broadcastTargets && state.broadcastTargets.users) || [];
+    var deptSet = new Set(sel.departmentIds);
+    var userSet = new Set(sel.userIds);
+    var matchedCount = 0;
+    users.forEach(function (u) {
+      if (userSet.has(u.id) || (u.departmentId && deptSet.has(u.departmentId))) {
+        matchedCount += 1;
+      }
+    });
+    summaryEl.textContent = _t("broadcast_target_summary", { count: matchedCount });
+  }
+
+  function renderBroadcastTargetPicker() {
+    var picker = el("broadcastTargetPicker");
+    var deptWrap = el("broadcastDeptPickerWrap");
+    var userWrap = el("broadcastUserPickerWrap");
+    var audienceEl = el("broadcastAudience");
+    if (!picker || !audienceEl) return;
+    var audience = audienceEl.value;
+    var showDept = audience === "departments";
+    var showUsers = audience === "users";
+    picker.hidden = !showDept && !showUsers;
+    if (deptWrap) deptWrap.hidden = !showDept;
+    if (userWrap) userWrap.hidden = !showUsers;
+
+    var depts = (state.broadcastTargets && state.broadcastTargets.departments) || [];
+    var users = (state.broadcastTargets && state.broadcastTargets.users) || [];
+
+    if (showDept && el("broadcastDeptPickerList")) {
+      if (!depts.length) {
+        el("broadcastDeptPickerList").innerHTML = '<div class="empty">' + escapeHTML(_t("broadcast_no_targets_found")) + "</div>";
+      } else {
+        el("broadcastDeptPickerList").innerHTML = depts
+          .map(function (dept) {
+            var mode = state.broadcastDeptModes[dept.id] || "";
+            var isChecked = mode === "all" || mode === "specific";
+            var deptUsers = users.filter(function (u) {
+              return u.departmentId === dept.id;
+            });
+            var usersHtml = "";
+            if (mode === "specific") {
+              usersHtml = deptUsers.length
+                ? '<div class="broadcast-dept-users">' +
+                  deptUsers
+                    .map(function (u) {
+                      var checked = state.broadcastSelectedUserIds.has(u.id) ? " checked" : "";
+                      return (
+                        '<label class="broadcast-user-item">' +
+                        '<input type="checkbox" data-broadcast-user-check="' + escapeHTML(u.id) + '"' + checked + " />" +
+                        "<span>" + escapeHTML(u.displayName) + "</span>" +
+                        "</label>"
+                      );
+                    })
+                    .join("") +
+                  "</div>"
+                : '<div class="broadcast-dept-users"><small>' + escapeHTML(_t("broadcast_no_targets_found")) + "</small></div>";
+            }
+            return (
+              '<div class="broadcast-dept-card">' +
+              '<div class="broadcast-dept-card-head">' +
+              '<label class="broadcast-dept-check">' +
+              '<input type="checkbox" data-broadcast-dept-check="' + escapeHTML(dept.id) + '"' + (isChecked ? " checked" : "") + " />" +
+              "<span>" + escapeHTML(dept.name) + " (" + deptUsers.length + ")</span>" +
+              "</label>" +
+              (isChecked
+                ? '<div class="broadcast-dept-mode">' +
+                  '<button type="button" class="broadcast-dept-mode-btn' + (mode === "all" ? " active" : "") + '" data-broadcast-dept-mode="all" data-dept-id="' + escapeHTML(dept.id) + '">' + escapeHTML(_t("broadcast_dept_mode_all")) + "</button>" +
+                  '<button type="button" class="broadcast-dept-mode-btn' + (mode === "specific" ? " active" : "") + '" data-broadcast-dept-mode="specific" data-dept-id="' + escapeHTML(dept.id) + '">' + escapeHTML(_t("broadcast_dept_mode_specific")) + "</button>" +
+                  "</div>"
+                : "") +
+              "</div>" +
+              usersHtml +
+              "</div>"
+            );
+          })
+          .join("");
+      }
+    }
+
+    if (showUsers && el("broadcastUserPickerList")) {
+      var deptFilterSelect = el("broadcastUserPickerDeptFilter");
+      if (deptFilterSelect) {
+        var prevDept = state.broadcastUserDeptFilter || "";
+        deptFilterSelect.innerHTML =
+          '<option value="">' + escapeHTML(_t("all_departments")) + "</option>" +
+          depts
+            .map(function (d) {
+              return '<option value="' + escapeHTML(d.id) + '">' + escapeHTML(d.name) + "</option>";
+            })
+            .join("");
+        deptFilterSelect.value = prevDept;
+      }
+      var search = (state.broadcastUserSearch || "").trim().toLowerCase();
+      var deptFilter = state.broadcastUserDeptFilter || "";
+      var filtered = users.filter(function (u) {
+        if (deptFilter && u.departmentId !== deptFilter) return false;
+        if (search) {
+          var hay = ((u.displayName || "") + " " + (u.username || "") + " " + (u.departmentName || "")).toLowerCase();
+          if (hay.indexOf(search) === -1) return false;
+        }
+        return true;
+      });
+      el("broadcastUserPickerList").innerHTML = filtered.length
+        ? filtered
+            .map(function (u) {
+              var checked = state.broadcastSelectedUserIds.has(u.id) ? " checked" : "";
+              return (
+                '<label class="broadcast-user-item">' +
+                '<input type="checkbox" data-broadcast-user-check="' + escapeHTML(u.id) + '"' + checked + " />" +
+                "<span>" + escapeHTML(u.displayName) + "</span>" +
+                "<small>" + escapeHTML(u.departmentName || "—") + "</small>" +
+                "</label>"
+              );
+            })
+            .join("")
+        : '<div class="empty">' + escapeHTML(_t("broadcast_no_targets_found")) + "</div>";
+    }
+
+    updateBroadcastTargetSummary();
+  }
+
+  async function loadBroadcastTargets() {
+    if (!isAdmin() || !el("broadcastAudience")) return;
+    try {
+      var res = await api.get("/notifications/broadcast-targets");
+      state.broadcastTargets = {
+        departments: Array.isArray(res && res.departments) ? res.departments : [],
+        users: Array.isArray(res && res.users) ? res.users : []
+      };
+      renderBroadcastTargetPicker();
+    } catch (_) {
+      /* ignore target fetch error */
+    }
+  }
+
+  function formatBroadcastTargetDetail(item) {
+    var parts = [];
+    if (Array.isArray(item.targetDepartmentNames) && item.targetDepartmentNames.length) {
+      parts.push(item.targetDepartmentNames.join("، "));
+    }
+    if (Array.isArray(item.targetUserNames) && item.targetUserNames.length) {
+      var shown = item.targetUserNames.slice(0, 3).join("، ");
+      if (item.targetUserNames.length > 3) {
+        shown += " (+" + (item.targetUserNames.length - 3) + ")";
+      }
+      parts.push(shown);
+    }
+    return parts.join(" — ");
+  }
+
+  function renderBroadcastHistory() {
+    var container = el("broadcastsTable");
+    var pager = el("broadcastsPager");
+    if (!container) return;
+
+    var items = state.broadcasts || [];
+    if (!items.length) {
+      container.innerHTML = '<div class="empty">' + escapeHTML(_t("broadcast_empty")) + "</div>";
+      if (pager) pager.innerHTML = "";
+      updateBroadcastsBatchBar();
+      return;
+    }
+
+    var allChecked = items.every(function (item) {
+      return state.selectedBroadcastIds.has(item.id);
+    });
+
+    var rowsHtml = items
+      .map(function (item) {
+        var checked = state.selectedBroadcastIds.has(item.id) ? " checked" : "";
+        var popupBadge = item.isPopup
+          ? '<span class="broadcast-popup-badge">📢 ' + escapeHTML(_t("broadcast_popup_badge")) + "</span>"
+          : "";
+        var imgCount = Array.isArray(item.attachments) ? item.attachments.length : 0;
+        var imgBadge = imgCount
+          ? '<span class="notif-img-badge" title="' + escapeHTML(_t("md_images_badge")) + '"> 📷 ' + imgCount + "</span>"
+          : "";
+        var targetDetail = formatBroadcastTargetDetail(item);
+        return (
+          "<tr>" +
+          '<td class="col-select"><input type="checkbox" class="broadcast-select-checkbox" data-id="' + escapeHTML(item.id) + '" aria-label="select"' + checked + " /></td>" +
+          "<td><strong>" + escapeHTML(item.title) + "</strong>" + popupBadge + imgBadge + "</td>" +
+          '<td><span class="broadcast-audience-badge">' + escapeHTML(getBroadcastAudienceLabel(item.audience)) + "</span>" +
+          (targetDetail ? '<span class="broadcast-target-detail">' + escapeHTML(targetDetail) + "</span>" : "") +
+          "</td>" +
+          "<td>" + escapeHTML(String(item.recipientCount || 0)) + "</td>" +
+          "<td>" + escapeHTML(item.sentByName || "—") + "</td>" +
+          "<td>" + escapeHTML(formatDateTime(item.createdAt)) + "</td>" +
+          '<td><div class="action-buttons">' +
+          '<button type="button" class="small-button" data-broadcast-action="view" data-id="' + escapeHTML(item.id) + '">' + escapeHTML(_t("view")) + "</button>" +
+          '<button type="button" class="small-button delete-button" data-broadcast-action="delete" data-id="' + escapeHTML(item.id) + '">' + escapeHTML(_t("delete")) + "</button>" +
+          "</div></td>" +
+          "</tr>"
+        );
+      })
+      .join("");
+
+    container.innerHTML =
+      '<div class="table-wrap"><table><thead><tr>' +
+      '<th class="col-select"><input type="checkbox" id="selectAllBroadcasts" class="table-select-all" aria-label="select all"' + (allChecked ? " checked" : "") + " /></th>" +
+      "<th>" + escapeHTML(_t("broadcast_col_title")) + "</th>" +
+      "<th>" + escapeHTML(_t("broadcast_col_audience")) + "</th>" +
+      "<th>" + escapeHTML(_t("broadcast_col_recipients")) + "</th>" +
+      "<th>" + escapeHTML(_t("broadcast_col_sender")) + "</th>" +
+      "<th>" + escapeHTML(_t("broadcast_col_date")) + "</th>" +
+      "<th>" + escapeHTML(_t("col_actions")) + "</th>" +
+      "</tr></thead><tbody>" +
+      rowsHtml +
+      "</tbody></table></div>";
+
+    if (pager) {
+      var f = state.broadcastsFilter;
+      var totalPages = Math.max(1, Math.ceil((state.broadcastsTotal || 0) / f.pageSize));
+      pager.innerHTML =
+        '<button type="button" class="small-button" data-broadcast-pager="prev"' + (f.page <= 1 ? " disabled" : "") + ">" + escapeHTML(_t("pager_prev")) + "</button>" +
+        '<span class="pager-info">' + escapeHTML(_t("pager_info", { page: f.page, totalPages: totalPages, total: state.broadcastsTotal || 0 })) + "</span>" +
+        '<button type="button" class="small-button" data-broadcast-pager="next"' + (f.page >= totalPages ? " disabled" : "") + ">" + escapeHTML(_t("pager_next")) + "</button>";
+    }
+
+    updateBroadcastsBatchBar();
+  }
+
+  async function loadBroadcastHistory() {
+    if (!isAdmin() || !el("broadcastsTable")) return;
+    loadBroadcastTargets();
+    try {
+      var f = state.broadcastsFilter;
+      var res = await api.get("/notifications/broadcasts", {
+        q: f.q || undefined,
+        page: f.page,
+        pageSize: f.pageSize
+      });
+      state.broadcasts = Array.isArray(res.items) ? res.items : [];
+      state.broadcastsTotal = typeof res.total === "number" ? res.total : 0;
+      renderBroadcastHistory();
+    } catch (err) {
+      renderEmpty(el("broadcastsTable"), errorMessage(err));
+    }
+  }
+
+  function insertTextAtCursor(textarea, snippet) {
+    if (!textarea) return;
+    var start = textarea.selectionStart != null ? textarea.selectionStart : textarea.value.length;
+    var end = textarea.selectionEnd != null ? textarea.selectionEnd : textarea.value.length;
+    textarea.value = textarea.value.slice(0, start) + snippet + textarea.value.slice(end);
+    var pos = start + snippet.length;
+    textarea.selectionStart = pos;
+    textarea.selectionEnd = pos;
+    textarea.focus();
+  }
+
+  function applyBroadcastMdAction(action) {
+    var ta = el("broadcastBody");
+    if (!ta) return;
+    var start = ta.selectionStart != null ? ta.selectionStart : 0;
+    var end = ta.selectionEnd != null ? ta.selectionEnd : 0;
+    var selected = ta.value.slice(start, end);
+    var replacement = selected;
+    if (action === "heading") replacement = "## " + (selected || "عنوان");
+    else if (action === "bold") replacement = "**" + (selected || "نص عريض") + "**";
+    else if (action === "italic") replacement = "*" + (selected || "نص مائل") + "*";
+    else if (action === "strike") replacement = "~~" + (selected || "نص") + "~~";
+    else if (action === "quote") replacement = "> " + (selected || "اقتباس");
+    else if (action === "ul") replacement = "- " + (selected || "عنصر");
+    else if (action === "ol") replacement = "1. " + (selected || "عنصر");
+    else if (action === "code") replacement = selected.indexOf("\n") !== -1 ? "```\n" + selected + "\n```" : "`" + (selected || "كود") + "`";
+    else if (action === "link") replacement = "[" + (selected || "نص الرابط") + "](https://)";
+    ta.value = ta.value.slice(0, start) + replacement + ta.value.slice(end);
+    ta.focus();
+    ta.selectionStart = start;
+    ta.selectionEnd = start + replacement.length;
+  }
+
+  function setBroadcastEditorTab(tab) {
+    var isPreview = tab === "preview";
+    var ta = el("broadcastBody");
+    var preview = el("broadcastBodyPreview");
+    document.querySelectorAll("#broadcastMdEditor .md-tab-btn").forEach(function (btn) {
+      var active = btn.dataset.mdTab === tab;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    if (ta) ta.hidden = isPreview;
+    if (preview) {
+      preview.hidden = !isPreview;
+      if (isPreview) {
+        var html = renderMarkdownSafe(ta ? ta.value : "");
+        preview.innerHTML = html || '<div class="empty">' + escapeHTML(_t("md_preview_empty")) + "</div>";
+      }
+    }
+  }
+
+  function renderBroadcastDraftAttachments() {
+    var container = el("broadcastDraftAttachments");
+    if (!container) return;
+    var list = state.broadcastDraftAttachments || [];
+    if (!list.length) {
+      container.innerHTML = "";
+      container.hidden = true;
+      return;
+    }
+    container.innerHTML = list
+      .map(function (att) {
+        return (
+          '<div class="broadcast-draft-chip">' +
+          '<img src="' + escapeHTML(att.url) + '" alt="' + escapeHTML(att.name) + '" class="broadcast-draft-thumb" data-md-preview-img="1" data-md-img-name="' + escapeHTML(att.name) + '" />' +
+          '<div class="broadcast-draft-meta">' +
+          "<strong>" + escapeHTML(att.name) + "</strong>" +
+          "<small>" + escapeHTML(formatBytes(att.sizeBytes)) + "</small>" +
+          "</div>" +
+          '<div class="broadcast-draft-actions">' +
+          '<button type="button" class="small-button secondary-button" data-draft-img-action="insert" data-id="' + escapeHTML(att.id) + '">' + escapeHTML(_t("md_insert_image")) + "</button>" +
+          '<button type="button" class="small-button delete-button" data-draft-img-action="remove" data-id="' + escapeHTML(att.id) + '" aria-label="remove">✕</button>' +
+          "</div></div>"
+        );
+      })
+      .join("");
+    container.hidden = false;
+  }
+
+  async function uploadBroadcastImages(fileList, insertInline) {
+    var files = Array.prototype.slice.call(fileList || []).filter(function (f) {
+      return f && /^image\/(png|jpeg|webp|gif)$/i.test(f.type || "");
+    });
+    if (!files.length) return;
+    toast(_t("md_uploading_image"));
+    var uploadedCount = 0;
+    for (var i = 0; i < files.length; i += 1) {
+      var fd = new FormData();
+      fd.append("file", files[i]);
+      try {
+        var res = await api.postForm("/notifications/broadcast-images", fd);
+        if (res && res.id) {
+          state.broadcastDraftAttachments.push(res);
+          uploadedCount += 1;
+          if (insertInline) {
+            var alt = String(res.name || "image").replace(/[\[\]]/g, "");
+            insertTextAtCursor(el("broadcastBody"), "\n![" + alt + "](" + res.url + ")\n");
+          }
+        }
+      } catch (err) {
+        toast(errorMessage(err), "error");
+      }
+    }
+    renderBroadcastDraftAttachments();
+    if (uploadedCount > 0) {
+      toast(_t("md_image_uploaded"));
+    }
+  }
+
+  async function submitBroadcastForm(event) {
+    event.preventDefault();
+    if (!isAdmin()) return;
+    showFormError("broadcastFormError", "");
+    var sel = collectBroadcastTargetSelection();
+    var audience = sel.audience;
+    var title = el("broadcastTitle").value.trim();
+    var body = el("broadcastBody").value.trim();
+    var isPopup = Boolean(el("broadcastIsPopup") && el("broadcastIsPopup").checked);
+    var attachmentIds = (state.broadcastDraftAttachments || []).map(function (a) { return a.id; });
+    if (!title || !body) {
+      showFormError("broadcastFormError", "عنوان الإشعار ونص الرسالة مطلوبان.");
+      return;
+    }
+    if ((audience === "departments" || audience === "users") && !sel.departmentIds.length && !sel.userIds.length) {
+      showFormError("broadcastFormError", _t("broadcast_target_required"));
+      return;
+    }
+    var btn = el("sendBroadcastBtn");
+    if (btn) btn.disabled = true;
+    try {
+      var created = await api.post("/notifications/broadcasts", {
+        audience: audience,
+        title: title,
+        body: body,
+        isPopup: isPopup,
+        departmentIds: sel.departmentIds,
+        userIds: sel.userIds,
+        attachmentIds: attachmentIds
+      });
+      el("broadcastTitle").value = "";
+      el("broadcastBody").value = "";
+      if (el("broadcastIsPopup")) el("broadcastIsPopup").checked = false;
+      state.broadcastDeptModes = {};
+      state.broadcastSelectedUserIds.clear();
+      state.broadcastDraftAttachments = [];
+      renderBroadcastDraftAttachments();
+      setBroadcastEditorTab("write");
+      renderBroadcastTargetPicker();
+      if (created.recipientCount > 0) {
+        toast(_t("broadcast_sent_toast", { count: created.recipientCount }));
+      } else {
+        toast(_t("broadcast_sent_zero_toast"));
+      }
+      state.broadcastsFilter.page = 1;
+      await loadBroadcastHistory();
+    } catch (err) {
+      showFormError("broadcastFormError", errorMessage(err));
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function initBroadcastAdminPanel() {
+    var form = el("broadcastForm");
+    if (form) form.addEventListener("submit", submitBroadcastForm);
+
+    var audienceEl = el("broadcastAudience");
+    if (audienceEl) {
+      audienceEl.addEventListener("change", function () {
+        if (!state.broadcastTargets.departments.length && !state.broadcastTargets.users.length) {
+          loadBroadcastTargets();
+        }
+        renderBroadcastTargetPicker();
+      });
+    }
+
+    var deptListEl = el("broadcastDeptPickerList");
+    if (deptListEl) {
+      deptListEl.addEventListener("change", function (event) {
+        var deptCheck = event.target.closest("[data-broadcast-dept-check]");
+        if (deptCheck) {
+          var deptId = deptCheck.dataset.broadcastDeptCheck;
+          if (deptCheck.checked) {
+            state.broadcastDeptModes[deptId] = "all";
+          } else {
+            delete state.broadcastDeptModes[deptId];
+            ((state.broadcastTargets && state.broadcastTargets.users) || []).forEach(function (u) {
+              if (u.departmentId === deptId) state.broadcastSelectedUserIds.delete(u.id);
+            });
+          }
+          renderBroadcastTargetPicker();
+          return;
+        }
+        var userCheck = event.target.closest("[data-broadcast-user-check]");
+        if (userCheck) {
+          var uid = userCheck.dataset.broadcastUserCheck;
+          if (userCheck.checked) state.broadcastSelectedUserIds.add(uid);
+          else state.broadcastSelectedUserIds.delete(uid);
+          updateBroadcastTargetSummary();
+        }
+      });
+      deptListEl.addEventListener("click", function (event) {
+        var modeBtn = event.target.closest("[data-broadcast-dept-mode]");
+        if (!modeBtn) return;
+        var deptId = modeBtn.dataset.deptId;
+        var nextMode = modeBtn.dataset.broadcastDeptMode;
+        state.broadcastDeptModes[deptId] = nextMode;
+        if (nextMode === "all") {
+          ((state.broadcastTargets && state.broadcastTargets.users) || []).forEach(function (u) {
+            if (u.departmentId === deptId) state.broadcastSelectedUserIds.delete(u.id);
+          });
+        }
+        renderBroadcastTargetPicker();
+      });
+    }
+
+    var userListEl = el("broadcastUserPickerList");
+    if (userListEl) {
+      userListEl.addEventListener("change", function (event) {
+        var userCheck = event.target.closest("[data-broadcast-user-check]");
+        if (!userCheck) return;
+        var uid = userCheck.dataset.broadcastUserCheck;
+        if (userCheck.checked) state.broadcastSelectedUserIds.add(uid);
+        else state.broadcastSelectedUserIds.delete(uid);
+        updateBroadcastTargetSummary();
+      });
+    }
+
+    if (el("broadcastUserPickerSearch")) {
+      el("broadcastUserPickerSearch").addEventListener("input", function (event) {
+        state.broadcastUserSearch = event.target.value || "";
+        renderBroadcastTargetPicker();
+      });
+    }
+    if (el("broadcastUserPickerDeptFilter")) {
+      el("broadcastUserPickerDeptFilter").addEventListener("change", function (event) {
+        state.broadcastUserDeptFilter = event.target.value || "";
+        renderBroadcastTargetPicker();
+      });
+    }
+    if (el("broadcastClearTargetsBtn")) {
+      el("broadcastClearTargetsBtn").addEventListener("click", function () {
+        state.broadcastDeptModes = {};
+        state.broadcastSelectedUserIds.clear();
+        renderBroadcastTargetPicker();
+      });
+    }
+    if (el("broadcastClearUsersBtn")) {
+      el("broadcastClearUsersBtn").addEventListener("click", function () {
+        state.broadcastSelectedUserIds.clear();
+        renderBroadcastTargetPicker();
+      });
+    }
+
+    if (el("announcementPopupDismissBtn")) {
+      el("announcementPopupDismissBtn").addEventListener("click", function () {
+        dismissActiveAnnouncementPopup();
+      });
+    }
+
+    var mdEditor = el("broadcastMdEditor");
+    if (mdEditor) {
+      mdEditor.addEventListener("click", function (event) {
+        var tabBtn = event.target.closest("[data-md-tab]");
+        if (tabBtn) {
+          setBroadcastEditorTab(tabBtn.dataset.mdTab);
+          return;
+        }
+        var toolBtn = event.target.closest("[data-md-action]");
+        if (toolBtn) {
+          setBroadcastEditorTab("write");
+          applyBroadcastMdAction(toolBtn.dataset.mdAction);
+        }
+      });
+      mdEditor.addEventListener("dragover", function (event) {
+        if (event.dataTransfer && event.dataTransfer.types && Array.prototype.indexOf.call(event.dataTransfer.types, "Files") !== -1) {
+          event.preventDefault();
+          mdEditor.classList.add("is-dragover");
+        }
+      });
+      mdEditor.addEventListener("dragleave", function () {
+        mdEditor.classList.remove("is-dragover");
+      });
+      mdEditor.addEventListener("drop", function (event) {
+        mdEditor.classList.remove("is-dragover");
+        if (event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files.length) {
+          var dropped = Array.prototype.slice.call(event.dataTransfer.files);
+          var hasImg = dropped.some(function (f) { return /^image\/(png|jpeg|webp|gif)$/i.test(f.type || ""); });
+          if (hasImg) {
+            event.preventDefault();
+            uploadBroadcastImages(dropped, true);
+          }
+        }
+      });
+    }
+
+    if (el("broadcastBody")) {
+      el("broadcastBody").addEventListener("paste", function (event) {
+        var items = event.clipboardData && event.clipboardData.items ? Array.prototype.slice.call(event.clipboardData.items) : [];
+        var imgFiles = items
+          .filter(function (it) { return it.kind === "file" && /^image\/(png|jpeg|webp|gif)$/i.test(it.type || ""); })
+          .map(function (it) { return it.getAsFile(); })
+          .filter(Boolean);
+        if (imgFiles.length) {
+          event.preventDefault();
+          uploadBroadcastImages(imgFiles, true);
+        }
+      });
+    }
+
+    if (el("broadcastUploadMdBtn") && el("broadcastMdFileInput")) {
+      el("broadcastUploadMdBtn").addEventListener("click", function () {
+        el("broadcastMdFileInput").value = "";
+        el("broadcastMdFileInput").click();
+      });
+      el("broadcastMdFileInput").addEventListener("change", function (event) {
+        var file = event.target.files && event.target.files[0];
+        if (!file) return;
+        var reader = new FileReader();
+        reader.onload = function () {
+          setBroadcastEditorTab("write");
+          var content = String(reader.result || "");
+          if (el("broadcastBody")) {
+            el("broadcastBody").value = content;
+          }
+          toast(_t("md_file_loaded", { name: file.name }));
+        };
+        reader.readAsText(file, "UTF-8");
+      });
+    }
+
+    if (el("broadcastUploadImageBtn") && el("broadcastImageInput")) {
+      el("broadcastUploadImageBtn").addEventListener("click", function () {
+        el("broadcastImageInput").value = "";
+        el("broadcastImageInput").click();
+      });
+      el("broadcastImageInput").addEventListener("change", function (event) {
+        uploadBroadcastImages(event.target.files, false);
+      });
+    }
+
+    var draftContainer = el("broadcastDraftAttachments");
+    if (draftContainer) {
+      draftContainer.addEventListener("click", async function (event) {
+        var btn = event.target.closest("[data-draft-img-action]");
+        if (!btn) return;
+        var id = btn.dataset.id;
+        var att = (state.broadcastDraftAttachments || []).find(function (a) { return a.id === id; });
+        if (!att) return;
+        if (btn.dataset.draftImgAction === "insert") {
+          setBroadcastEditorTab("write");
+          var alt = String(att.name || "image").replace(/[\[\]]/g, "");
+          insertTextAtCursor(el("broadcastBody"), "\n![" + alt + "](" + att.url + ")\n");
+        } else if (btn.dataset.draftImgAction === "remove") {
+          try {
+            await api.del("/notifications/broadcast-images/" + encodeURIComponent(id));
+          } catch (_) {
+            /* ignore */
+          }
+          state.broadcastDraftAttachments = (state.broadcastDraftAttachments || []).filter(function (a) { return a.id !== id; });
+          if (el("broadcastBody") && att.url) {
+            var escapedUrl = att.url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            el("broadcastBody").value = el("broadcastBody").value.replace(new RegExp("\\n?!\\[[^\\]]*\\]\\(" + escapedUrl + "\\)\\n?", "g"), "\n").trim();
+          }
+          renderBroadcastDraftAttachments();
+        }
+      });
+    }
+
+    document.addEventListener("click", function (event) {
+      var img = event.target.closest("[data-md-preview-img]");
+      if (!img) return;
+      var src = img.getAttribute("src");
+      if (!src) return;
+      openPreviewModal(img.dataset.mdImgName || img.getAttribute("alt") || "صورة", src, true);
+    });
+
+    var refreshBtn = el("broadcastHistoryRefreshBtn");
+    if (refreshBtn) {
+      refreshBtn.addEventListener("click", function () {
+        loadBroadcastHistory();
+      });
+    }
+
+    var searchInput = el("broadcastHistorySearch");
+    if (searchInput) {
+      var bTimer = null;
+      searchInput.addEventListener("input", function () {
+        clearTimeout(bTimer);
+        bTimer = setTimeout(function () {
+          state.broadcastsFilter.q = searchInput.value.trim();
+          state.broadcastsFilter.page = 1;
+          loadBroadcastHistory();
+        }, 250);
+      });
+    }
+
+    var table = el("broadcastsTable");
+    if (table) {
+      table.addEventListener("change", function (event) {
+        if (event.target.id === "selectAllBroadcasts") {
+          var checked = event.target.checked;
+          (state.broadcasts || []).forEach(function (item) {
+            if (checked) state.selectedBroadcastIds.add(item.id);
+            else state.selectedBroadcastIds.delete(item.id);
+          });
+          renderBroadcastHistory();
+          return;
+        }
+        if (event.target.classList.contains("broadcast-select-checkbox")) {
+          var id = event.target.dataset.id;
+          if (!id) return;
+          if (event.target.checked) state.selectedBroadcastIds.add(id);
+          else state.selectedBroadcastIds.delete(id);
+          updateBroadcastsBatchBar();
+        }
+      });
+
+      table.addEventListener("click", async function (event) {
+        var btn = event.target.closest("[data-broadcast-action]");
+        if (!btn) return;
+        var action = btn.dataset.broadcastAction;
+        var id = btn.dataset.id;
+        var item = (state.broadcasts || []).find(function (b) { return b.id === id; });
+        if (action === "view" && item) {
+          openNotificationViewModal({
+            type: "broadcast",
+            title: item.title,
+            body: item.body,
+            attachments: item.attachments || [],
+            senderName: item.sentByName || null,
+            audience: item.audience,
+            createdAt: item.createdAt
+          });
+        }
+        if (action === "delete" && id) {
+          var ok = await confirmDialog(_t("broadcast_confirm_delete"), _t("delete"));
+          if (!ok) return;
+          try {
+            await api.del("/notifications/broadcasts/" + id);
+            state.selectedBroadcastIds.delete(id);
+            toast(_t("broadcast_deleted_toast"));
+            await loadBroadcastHistory();
+            await fetchNotifications();
+          } catch (err) {
+            toast(errorMessage(err), "error");
+          }
+        }
+      });
+    }
+
+    var pager = el("broadcastsPager");
+    if (pager) {
+      pager.addEventListener("click", function (event) {
+        var btn = event.target.closest("[data-broadcast-pager]");
+        if (!btn || btn.disabled) return;
+        if (btn.dataset.broadcastPager === "prev" && state.broadcastsFilter.page > 1) {
+          state.broadcastsFilter.page -= 1;
+          loadBroadcastHistory();
+        } else if (btn.dataset.broadcastPager === "next") {
+          state.broadcastsFilter.page += 1;
+          loadBroadcastHistory();
+        }
+      });
+    }
+
+    var clearBtn = el("broadcastBatchClearBtn");
+    if (clearBtn) {
+      clearBtn.addEventListener("click", function () {
+        state.selectedBroadcastIds.clear();
+        renderBroadcastHistory();
+      });
+    }
+
+    var batchDelBtn = el("broadcastBatchDeleteBtn");
+    if (batchDelBtn) {
+      batchDelBtn.addEventListener("click", async function () {
+        var ids = Array.from(state.selectedBroadcastIds);
+        if (!ids.length) return;
+        var ok = await confirmDialog(
+          _t("broadcast_confirm_batch_delete", { count: ids.length }),
+          _t("broadcast_delete_selected")
+        );
+        if (!ok) return;
+        try {
+          var res = await api.post("/notifications/broadcasts/batch-delete", { ids: ids });
+          state.selectedBroadcastIds.clear();
+          toast(_t("broadcast_batch_deleted_toast", { count: res.deletedCount || ids.length }));
+          await loadBroadcastHistory();
+          await fetchNotifications();
+        } catch (err) {
+          toast(errorMessage(err), "error");
+        }
+      });
+    }
+  }
+
   function initNotificationSystem() {
     var bellBtn = el("notificationsBellBtn");
     var dropdown = el("notificationsDropdown");
@@ -5051,6 +6635,24 @@
     var clearAllBtn = el("clearAllNotificationsBtn");
     var enableBrowserBtn = el("enableBrowserNotifBtn");
     var browserBanner = el("browserNotifBanner");
+
+    if (el("closeNotificationViewModal")) {
+      el("closeNotificationViewModal").addEventListener("click", function () {
+        hideModal("notificationViewModal");
+      });
+    }
+    if (el("closeNotificationViewModalBtn")) {
+      el("closeNotificationViewModalBtn").addEventListener("click", function () {
+        hideModal("notificationViewModal");
+      });
+    }
+    if (el("notificationViewModal")) {
+      el("notificationViewModal").addEventListener("click", function (event) {
+        if (event.target === el("notificationViewModal")) {
+          hideModal("notificationViewModal");
+        }
+      });
+    }
 
     if (bellBtn && dropdown) {
       bellBtn.addEventListener("click", function (e) {
@@ -5077,6 +6679,8 @@
 
       document.addEventListener("keydown", function (e) {
         if (e.key === "Escape" && !dropdown.classList.contains("is-hidden")) {
+          e.preventDefault();
+          e.stopPropagation();
           dropdown.classList.add("is-hidden");
           bellBtn.setAttribute("aria-expanded", "false");
         }
@@ -5286,6 +6890,8 @@
         if (el("archiveSearch")) el("archiveSearch").value = "";
         if (el("typeFilter")) el("typeFilter").value = "";
         if (el("departmentFilter")) el("departmentFilter").value = "";
+        if (el("senderFilter")) el("senderFilter").value = "";
+        if (el("recipientFilter")) el("recipientFilter").value = "";
         if (el("includeDeletedFilter")) el("includeDeletedFilter").checked = false;
         if (el("emptyTrashButton")) el("emptyTrashButton").classList.add("is-hidden");
         if (el("sortFilter")) el("sortFilter").value = "date:desc";
@@ -5344,7 +6950,7 @@
     });
     if (el("addOtherButton")) {
       el("addOtherButton").addEventListener("click", function () {
-        var allowedOther = ["other", "minutes", "proposal", "report"].filter(function (t) {
+        var allowedOther = OTHER_GROUP_TYPES.filter(function (t) {
           return hasDepartmentPermission(t);
         });
         openDocumentForm("create", null, allowedOther[0] || "other", true);
@@ -5439,6 +7045,18 @@
       );
       el("reference").addEventListener("focus", function () {
         if (el("reference").value.trim()) lookupReferenceHints(el("reference").value);
+      });
+    }
+    if (el("referenceIsEmail")) {
+      el("referenceIsEmail").addEventListener("change", function () {
+        applyReferenceEmailState(el("referenceIsEmail").checked, { clearIfEmail: true, focus: !el("referenceIsEmail").checked });
+      });
+    }
+    if (el("date")) {
+      el("date").addEventListener("change", function () {
+        if (el("reference") && el("reference").value.trim() && !(el("referenceIsEmail") && el("referenceIsEmail").checked)) {
+          lookupReferenceHints(el("reference").value);
+        }
       });
     }
     if (el("referenceSuggestions")) {
@@ -5641,26 +7259,79 @@
       resolveConfirm(false);
     });
 
-    document.addEventListener("keydown", function (event) {
-      if (event.key !== "Escape") return;
-      var prevModal = el("previewModal");
-      if (prevModal && prevModal.classList.contains("show")) {
-        closePreviewModal();
+    var ESC_MODAL_ORDER = [
+      "confirmModal",
+      "promptModal",
+      "previewModal",
+      "notificationViewModal",
+      "detailModal",
+      "shareModal",
+      "editAttachmentModal",
+      "fileTypeModal",
+      "departmentModal",
+      "userModal",
+      "createTicketModal",
+      "editTicketModal",
+      "ticketChatModal",
+      "statsBreakdownModal",
+      "documentModal"
+    ];
+
+    var FORM_MODALS_WITH_DIRTY_CHECK = {
+      documentModal: true,
+      userModal: true,
+      departmentModal: true,
+      fileTypeModal: true,
+      promptModal: true,
+      editAttachmentModal: true,
+      createTicketModal: true,
+      editTicketModal: true,
+      ticketChatModal: true,
+    };
+
+    function getTopVisibleModalId() {
+      for (var i = 0; i < ESC_MODAL_ORDER.length; i++) {
+        var modalId = ESC_MODAL_ORDER[i];
+        var node = el(modalId);
+        if (node && node.classList.contains("show")) return modalId;
+      }
+      return null;
+    }
+
+    async function closeModalByEscape(modalId) {
+      if (modalId === "confirmModal") {
+        if (confirmResolver) resolveConfirm(false);
         return;
       }
-      var shareM = el("shareModal");
-      if (shareM && shareM.classList.contains("show")) {
-        closeShareModal();
-        return;
-      }
-      if (state.uploadingAttachments) {
+      if (modalId === "documentModal" && state.uploadingAttachments) {
         toast("انتظر انتهاء رفع المرفقات قبل إغلاق النافذة.", "error");
         return;
       }
-      // النوافذ التي تحتوي حقول إدخال (مثل documentModal و userModal و fileTypeModal) لا تُغلق عند الضغط على Escape أو خارجها لمنع فقدان البيانات.
-      hideModal("detailModal");
-      hideModal("statsBreakdownModal");
-      if (confirmResolver) resolveConfirm(false);
+      if (FORM_MODALS_WITH_DIRTY_CHECK[modalId] && isModalDirty(modalId)) {
+        var ok = await confirmDialog(_t("confirm_discard_changes"), _t("discard_btn"));
+        if (!ok) return;
+      }
+      if (modalId === "promptModal") {
+        if (promptResolver) resolvePrompt(null);
+      } else if (modalId === "previewModal") {
+        closePreviewModal();
+      } else if (modalId === "shareModal") {
+        closeShareModal();
+      } else if (modalId === "documentModal") {
+        closeDocumentModal();
+      } else if (modalId === "editTicketModal") {
+        closeEditTicketModalHandler();
+      } else {
+        hideModal(modalId);
+      }
+    }
+
+    document.addEventListener("keydown", function (event) {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      var topModalId = getTopVisibleModalId();
+      if (!topModalId) return;
+      event.preventDefault();
+      closeModalByEscape(topModalId);
     });
 
     document.addEventListener("click", function (event) {
@@ -5693,6 +7364,15 @@
         }
         return;
       }
+      var historyButton = event.target.closest("[data-history-action]");
+      if (historyButton && historyButton.dataset.historyAction === "restore-edit") {
+        restoreDocumentEditAction(
+          historyButton.dataset.docId,
+          historyButton.dataset.auditId,
+          historyButton.dataset.target
+        );
+        return;
+      }
       var fileButton = event.target.closest("[data-file-action]");
       if (fileButton) {
         if (fileButton.dataset.fileAction === "view") {
@@ -5701,6 +7381,9 @@
         if (fileButton.dataset.fileAction === "download") downloadFile(fileButton.dataset.id);
         if (fileButton.dataset.fileAction === "delete") deleteFile(fileButton.dataset.id);
         if (fileButton.dataset.fileAction === "replace") triggerReplaceFile(fileButton.dataset.id);
+        if (fileButton.dataset.fileAction === "restore-file") {
+          restoreArchivedFileAction(fileButton.dataset.id, fileButton.dataset.docId);
+        }
         if (fileButton.dataset.fileAction === "purge-file") {
           purgeArchivedFile(fileButton.dataset.id, fileButton.dataset.docId);
         }
@@ -5745,6 +7428,8 @@
     var archiveSelects = [
       ["typeFilter", "type"],
       ["departmentFilter", "departmentId"],
+      ["senderFilter", "sender"],
+      ["recipientFilter", "recipient"],
       ["dateFromFilter", "dateFrom"],
       ["dateToFilter", "dateTo"],
       ["sortFilter", "sort"]
@@ -5815,6 +7500,8 @@
         el("archiveSearch").value = "";
         el("typeFilter").value = "";
         el("departmentFilter").value = "";
+        if (el("senderFilter")) el("senderFilter").value = "";
+        if (el("recipientFilter")) el("recipientFilter").value = "";
         el("dateFromFilter").value = "";
         el("dateToFilter").value = "";
         el("sortFilter").value = "date:desc";
@@ -5828,6 +7515,8 @@
         view.q = "";
         view.type = "";
         view.departmentId = "";
+        view.sender = "";
+        view.recipient = "";
         view.dateFrom = "";
         view.dateTo = "";
         view.sort = "date";
@@ -5959,19 +7648,11 @@
       });
     }
 
-    el("departmentForm").addEventListener("submit", async function (event) {
-      event.preventDefault();
-      var name = el("departmentName").value.trim();
-      if (!name) return;
-      try {
-        await api.post("/departments", { name: name });
-        el("departmentName").value = "";
-        toast("تمت إضافة الإدارة.");
-        loadDepartmentListPage();
-      } catch (error) {
-        toast(errorMessage(error), "error");
-      }
-    });
+    if (el("addDepartmentButton")) {
+      el("addDepartmentButton").addEventListener("click", function () {
+        openDepartmentModal(null);
+      });
+    }
     el("includeInactiveDepartments").addEventListener("change", function () {
       loadDepartmentListPage();
     });
@@ -5993,6 +7674,14 @@
       el("usersRoleFilter").addEventListener("change", function () {
         var view = getView("users");
         view.role = el("usersRoleFilter").value;
+        view.page = 1;
+        loadUsers();
+      });
+    }
+    if (el("usersDepartmentFilter")) {
+      el("usersDepartmentFilter").addEventListener("change", function () {
+        var view = getView("users");
+        view.departmentId = el("usersDepartmentFilter").value;
         view.page = 1;
         loadUsers();
       });
@@ -6037,6 +7726,8 @@
     if (saveUploadBtn) {
       saveUploadBtn.addEventListener("click", saveSystemSettings);
     }
+
+    initBroadcastAdminPanel();
 
     var openTicketBtn = el("openCreateTicketBtn");
     if (openTicketBtn) {

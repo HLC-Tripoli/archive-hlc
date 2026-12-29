@@ -59,7 +59,7 @@ after(async () => {
 
 async function createDocument(reference: string): Promise<string> {
   const response = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
-    payload: { reference, title: `معاملة ${reference}`, type: 'incoming', date: '2026-01-15' },
+    payload: { reference, sequenceNumber: `SQ-${reference}`, title: `معاملة ${reference}`, type: 'incoming', date: '2026-01-15' },
   });
   assert.equal(response.statusCode, 201, response.body);
   return (response.json() as { document: { id: string } }).document.id;
@@ -481,10 +481,84 @@ test('POST /files/check-duplicate detects active SHA-256 matches, enforces depar
   assert.equal((archivedCheck.json() as { duplicates: unknown[] }).duplicates.length, 0);
 });
 
-test('File upload, download, replace, and delete enforce department document-type permissions', async () => {
+test('POST /files/:id/restore rewinds to archived file, removes newer versions and newer file history', async () => {
+  const bytesV1 = Buffer.from('%PDF-1.4\n%version-one\n%%EOF\n');
+  const bytesV2 = Buffer.from('%PDF-1.4\n%version-two\n%%EOF\n');
+  const docId = await createDocument('FILE-RESTORE-1');
+
+  const up1 = await uploadFile(docId, 'memo-v1.pdf', 'application/pdf', bytesV1);
+  assert.equal(up1.statusCode, 201, up1.body);
+  const oldFileId = (up1.json() as { file: { id: string } }).file.id;
+
+  const repFixture = multipartFixture({
+    filename: 'memo-v2.pdf',
+    contentType: 'application/pdf',
+    content: bytesV2,
+  });
+  const rep = await apiRequest(context.app, employeeClient, 'POST', `/files/${oldFileId}/replace`, {
+    payload: repFixture.payload,
+    headers: repFixture.headers,
+  });
+  assert.equal(rep.statusCode, 201, rep.body);
+  const activeV2Id = (rep.json() as { file: { id: string } }).file.id;
+
+  // Non-uploader cannot restore
+  await createTestUser(context.pool, {
+    username: 'file-restore-viewer',
+    role: 'employee',
+    permissions: ['view', 'attach_view'],
+  });
+  const viewerClient = await loginClient(context.app, 'file-restore-viewer');
+  const forbidden = await apiRequest(context.app, viewerClient, 'POST', `/files/${oldFileId}/restore`);
+  assert.equal(forbidden.statusCode, 403);
+
+  // Restore archived v1 -> reactivates v1 directly, deletes v2 and newer file.* audit rows
+  const restoreRes = await apiRequest(context.app, employeeClient, 'POST', `/files/${oldFileId}/restore`);
+  assert.equal(restoreRes.statusCode, 200, restoreRes.body);
+  const restoredBody = restoreRes.json() as {
+    file: { id: string; originalName: string };
+    removedCount: number;
+    deletedAuditCount: number;
+  };
+  assert.equal(restoredBody.file.id, oldFileId);
+  assert.equal(restoredBody.file.originalName, 'memo-v1.pdf');
+  assert.equal(restoredBody.removedCount, 1);
+  assert.ok(restoredBody.deletedAuditCount >= 1);
+
+  // Active document now has ONLY reactivated v1 (v2 removed)
+  const docRes = await apiRequest(context.app, employeeClient, 'GET', `/documents/${docId}`);
+  const activeIds = (docRes.json() as { document: { files: Array<{ id: string }> } }).document.files.map(
+    (f) => f.id,
+  );
+  assert.ok(activeIds.includes(oldFileId));
+  assert.ok(!activeIds.includes(activeV2Id));
+
+  // History has no archived rows and no file.replaced/file.restored rows
+  const histRes = await apiRequest(context.app, employeeClient, 'GET', `/documents/${docId}/history`);
+  const hist = histRes.json() as {
+    events: Array<{ action: string }>;
+    archivedFiles: Array<{ id: string }>;
+  };
+  assert.equal(hist.archivedFiles.length, 0);
+  assert.ok(!hist.events.some((e) => e.action === 'file.replaced'));
+  assert.ok(!hist.events.some((e) => e.action === 'file.restored'));
+
+  // Reactivated v1 downloads cleanly with original bytes
+  const downloadRestored = await apiRequest(
+    context.app,
+    employeeClient,
+    'GET',
+    `/files/${oldFileId}/download`,
+  );
+  assert.equal(downloadRestored.statusCode, 200);
+  assert.ok(downloadRestored.rawPayload.equals(bytesV1));
+});
+
+test('File replace and restore enforce department document-type permissions', async () => {
   const bytesV1 = Buffer.from('%PDF-1.4\n%dept-perm-v1\n%%EOF\n');
   const bytesV2 = Buffer.from('%PDF-1.4\n%dept-perm-v2\n%%EOF\n');
 
+  // Create a department without 'report' permission
   const deptRes = await context.pool.query<{ id: string }>(
     `INSERT INTO departments (name, permissions)
      VALUES ('قسم مقيد للمرفقات', ARRAY['incoming', 'outgoing'])
@@ -500,6 +574,7 @@ test('File upload, download, replace, and delete enforce department document-typ
   });
   const restrictedClient = await loginClient(context.app, 'restricted-file-emp');
 
+  // Admin creates a 'report' document in that department and uploads + replaces an attachment
   const docRes = await apiRequest(context.app, adminClient, 'POST', '/documents', {
     payload: {
       type: 'report',
@@ -522,29 +597,36 @@ test('File upload, download, replace, and delete enforce department document-typ
     headers: up1Fixture.headers,
   });
   assert.equal(up1.statusCode, 201, up1.body);
-  const activeFileId = (up1.json() as { file: { id: string } }).file.id;
+  const oldFileId = (up1.json() as { file: { id: string } }).file.id;
 
   const repFixture = multipartFixture({
     filename: 'restricted-v2.pdf',
     contentType: 'application/pdf',
     content: bytesV2,
   });
+  const repAdmin = await apiRequest(context.app, adminClient, 'POST', `/files/${oldFileId}/replace`, {
+    payload: repFixture.payload,
+    headers: repFixture.headers,
+  });
+  assert.equal(repAdmin.statusCode, 201, repAdmin.body);
+  const activeV2Id = (repAdmin.json() as { file: { id: string } }).file.id;
 
+  // Employee in restrictedDept lacks 'report' department permission -> 403 on upload, replace, download, restore
   const empUpload = await apiRequest(context.app, restrictedClient, 'POST', `/documents/${reportDocId}/files`, {
     payload: up1Fixture.payload,
     headers: up1Fixture.headers,
   });
   assert.equal(empUpload.statusCode, 403);
 
-  const empDownload = await apiRequest(context.app, restrictedClient, 'GET', `/files/${activeFileId}/download`);
+  const empDownload = await apiRequest(context.app, restrictedClient, 'GET', `/files/${activeV2Id}/download`);
   assert.equal(empDownload.statusCode, 403);
 
-  const empReplace = await apiRequest(context.app, restrictedClient, 'POST', `/files/${activeFileId}/replace`, {
+  const empReplace = await apiRequest(context.app, restrictedClient, 'POST', `/files/${activeV2Id}/replace`, {
     payload: repFixture.payload,
     headers: repFixture.headers,
   });
   assert.equal(empReplace.statusCode, 403);
 
-  const empDelete = await apiRequest(context.app, restrictedClient, 'DELETE', `/files/${activeFileId}`);
-  assert.equal(empDelete.statusCode, 403);
+  const empRestore = await apiRequest(context.app, restrictedClient, 'POST', `/files/${oldFileId}/restore`);
+  assert.equal(empRestore.statusCode, 403);
 });

@@ -29,9 +29,15 @@ export const DEPARTMENT_PERMISSIONS = [
   'incoming',
   'outgoing',
   'other',
+  'internal',
   'proposal',
   'minutes',
   'report',
+  'plans',
+  'bill_of_quantities',
+  'final_handover',
+  'costs',
+  'field_visit_report',
   'delivered_to',
 ] as const;
 export type DepartmentPermission = (typeof DEPARTMENT_PERMISSIONS)[number];
@@ -40,9 +46,16 @@ export const DEFAULT_DEPARTMENT_PERMISSIONS: readonly DepartmentPermission[] = [
   'incoming',
   'outgoing',
   'other',
+  'internal',
   'proposal',
   'minutes',
   'report',
+  'plans',
+  'bill_of_quantities',
+  'final_handover',
+  'costs',
+  'field_visit_report',
+  'delivered_to',
 ];
 
 export function docTypeToDeptPerm(type: string): DepartmentPermission {

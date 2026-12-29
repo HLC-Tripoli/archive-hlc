@@ -317,7 +317,7 @@ async function buildLocalApi(): Promise<{ app: FastifyInstance; storage: LocalFi
 
 async function createDocumentVia(app: FastifyInstance, client: AuthedClient, reference: string): Promise<string> {
   const created = await apiRequest(app, client, 'POST', '/documents', {
-    payload: { reference, title: `معاملة ${reference}`, type: 'incoming', date: '2026-02-01' },
+    payload: { reference, sequenceNumber: `SQ-${reference}`, title: `معاملة ${reference}`, type: 'incoming', date: '2026-02-01' },
   });
   assert.equal(created.statusCode, 201, created.body);
   return (created.json() as { document: { id: string } }).document.id;

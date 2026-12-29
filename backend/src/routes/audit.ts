@@ -47,6 +47,9 @@ const AUDIT_ACTION_KEYWORDS: Record<string, string> = {
   'auth.password.changed': 'تغيير كلمة المرور password changed',
   'document.created': 'تسجيل معاملة جديدة document created',
   'document.updated': 'تعديل بيانات المعاملة تعديل معاملة document updated',
+  'document.edit_restored': 'استعادة تعديل سابق استعادة نسخة تعديل document edit restored',
+  'document.linked': 'ربط معاملة الدورة المستندية document linked',
+  'document.unlinked': 'فصل ربط الدورة المستندية document unlinked',
   'file_type.batch_updated': 'تحديث صيغ الملفات المسموحة file types batch',
   'document.deleted': 'حذف المعاملة سلة المحذوفات حذف معاملة document deleted',
   'document.restored': 'استعادة المعاملة من سلة المحذوفات document restored',
@@ -58,6 +61,7 @@ const AUDIT_ACTION_KEYWORDS: Record<string, string> = {
   'file.deleted': 'حذف ملف مرفق file deleted',
   'file.archived': 'أرشفة نسخة سابقة مرفق file archived',
   'file.replaced': 'استبدال ملف مرفق file replaced',
+  'file.restored': 'استعادة نسخة سابقة مرفق file restored',
   'file.purged': 'حذف مرفق نهائياً file purged',
   'user.created': 'إنشاء حساب مستخدم user created',
   'user.updated': 'تعديل بيانات المستخدم user updated',
@@ -69,6 +73,9 @@ const AUDIT_ACTION_KEYWORDS: Record<string, string> = {
   'ticket.created': 'فتح تذكرة دعم فني ticket created',
   'ticket.status_updated': 'تحديث حالة تذكرة الدعم ticket status',
   'ticket.message_added': 'إضافة رد تذكرة دعم ticket message',
+  'notification.broadcast_sent': 'إرسال إشعار جماعي broadcast notification sent',
+  'notification.broadcast_deleted': 'حذف إشعار جماعي broadcast notification deleted',
+  'notification.broadcast_batch_deleted': 'حذف جماعي للإشعارات broadcast batch delete',
 };
 
 function matchingAuditActions(search: string): string[] {

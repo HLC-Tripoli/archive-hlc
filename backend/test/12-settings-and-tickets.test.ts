@@ -357,11 +357,23 @@ test('Department permissions, incoming deliveredTo field, and /stats/breakdown e
   assert.equal(custodyDisabled.statusCode, 400);
   assert.equal((custodyDisabled.json() as { error: { code: string } }).error.code, 'custody_disabled');
 
-  // Employee cannot set deliveredTo without delivered_to permission
+  // Newly created department has all permissions (including delivered_to) enabled by default
+  const initialDeptsRes = await apiRequest(context.app, adminClient, 'GET', `/departments`);
+  const initialDept = (initialDeptsRes.json() as { items: Array<{ id: string; permissions: string[] }> }).items.find(
+    (d) => d.id === deptId,
+  );
+  assert.ok(initialDept && initialDept.permissions.includes('delivered_to'));
+
+  // Admin disables delivered_to, then employee cannot set deliveredTo
+  await apiRequest(context.app, adminClient, 'PATCH', `/departments/${deptId}`, {
+    payload: { permissions: ['incoming', 'outgoing', 'other', 'internal', 'proposal', 'minutes', 'report'] },
+  });
+
   const deliveredDenied = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
     payload: {
       type: 'incoming',
       reference: 'IN-DELIV-DENIED',
+      sequenceNumber: '1',
       title: 'وارد غير مسموح بتسليمه',
       date: '2026-12-09',
       deliveredTo: 'مكتب المدير',
@@ -384,6 +396,7 @@ test('Department permissions, incoming deliveredTo field, and /stats/breakdown e
     payload: {
       type: 'outgoing',
       reference: 'OUT-DENIED',
+      sequenceNumber: '2',
       title: 'صادر غير مسموح',
       date: '2026-12-09',
     },
@@ -421,6 +434,7 @@ test('Department permissions, incoming deliveredTo field, and /stats/breakdown e
     payload: {
       type: 'incoming',
       reference: 'IN-DELIV-OK',
+      sequenceNumber: '3',
       title: 'معاملة مسلّمة',
       date: '2026-12-09',
       deliveredTo: 'قسم الشبكات',
@@ -500,6 +514,7 @@ test('GET /documents/reference-hints finds partial matches and separator-normali
     payload: {
       type: 'incoming',
       reference: '0026/011/014',
+      sequenceNumber: '14',
       title: 'شحن رصيد للهواتف',
       date: '2026-11-11',
       departmentId: deptId,
@@ -508,8 +523,8 @@ test('GET /documents/reference-hints finds partial matches and separator-normali
   assert.equal(created.statusCode, 201);
   const createdId = (created.json() as { document: { id: string } }).document.id;
 
-  // Partial query finds the existing reference
-  const partialRes = await apiRequest(context.app, employeeClient, 'GET', '/documents/reference-hints?q=0026');
+  // Partial query finds the existing reference in the same year (2026)
+  const partialRes = await apiRequest(context.app, employeeClient, 'GET', '/documents/reference-hints?q=0026&year=2026');
   assert.equal(partialRes.statusCode, 200);
   const partialBody = partialRes.json() as {
     hints: Array<{ id: string; reference: string; exactNormalized: boolean }>;
@@ -518,8 +533,15 @@ test('GET /documents/reference-hints finds partial matches and separator-normali
   assert.ok(partialBody.hints.some((h) => h.reference === '0026/011/014'));
   assert.equal(partialBody.exactNormalizedMatch, null);
 
-  // Variant separators (dots/dashes instead of slashes) match normalized index
-  const variantRes = await apiRequest(context.app, employeeClient, 'GET', '/documents/reference-hints?q=0026.011.014');
+  // Yearly reset: querying for 2027 hides 2026 references
+  const nextYearRes = await apiRequest(context.app, employeeClient, 'GET', '/documents/reference-hints?q=0026&year=2027');
+  assert.equal(nextYearRes.statusCode, 200);
+  const nextYearBody = nextYearRes.json() as { hints: unknown[]; exactNormalizedMatch: unknown };
+  assert.equal(nextYearBody.hints.length, 0);
+  assert.equal(nextYearBody.exactNormalizedMatch, null);
+
+  // Variant separators (dots/dashes instead of slashes) match normalized index in same year
+  const variantRes = await apiRequest(context.app, employeeClient, 'GET', '/documents/reference-hints?q=0026.011.014&year=2026');
   assert.equal(variantRes.statusCode, 200);
   const variantBody = variantRes.json() as {
     hints: Array<{ id: string; reference: string; exactNormalized: boolean }>;
@@ -533,7 +555,7 @@ test('GET /documents/reference-hints finds partial matches and separator-normali
     context.app,
     employeeClient,
     'GET',
-    `/documents/reference-hints?q=0026.011.014&excludeId=${createdId}`,
+    `/documents/reference-hints?q=0026.011.014&excludeId=${createdId}&year=2026`,
   );
   assert.equal(excludeSelfRes.statusCode, 200);
   const excludeBody = excludeSelfRes.json() as { exactNormalizedMatch: unknown };
@@ -592,7 +614,8 @@ test('GET /documents?deletedOnly=true returns only deleted rows, and GET /audit?
   assert.ok(byActionItems.some((row) => row.action === 'document.deleted'));
 });
 
-test('systemSubtitle setting and batch file types work end to end', async () => {
+test('systemSubtitle setting, batch file types, and document workflow chain work end to end', async () => {
+  // 1. systemSubtitle updates public and authenticated settings
   const patchSubtitle = await apiRequest(context.app, adminClient, 'PATCH', '/settings', {
     payload: { systemName: 'هاتف ليبيا', systemSubtitle: 'نظام الأرشيف المتكامل' },
   });
@@ -607,6 +630,7 @@ test('systemSubtitle setting and batch file types work end to end', async () => 
     payload: { systemSubtitle: 'الأرشيف الإلكتروني' },
   });
 
+  // 2. Batch file types disable & re-enable
   const batchDisable = await apiRequest(context.app, adminClient, 'POST', '/settings/file-types/batch', {
     payload: { action: 'disable', extensions: ['bmp', 'gif'] },
   });

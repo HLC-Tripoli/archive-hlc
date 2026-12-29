@@ -27,5 +27,6 @@ COPY index.html /usr/share/angie/html/index.html
 COPY css /usr/share/angie/html/css
 COPY js /usr/share/angie/html/js
 COPY img /usr/share/angie/html/img
+COPY downloads /usr/share/angie/html/downloads
 
 EXPOSE 80

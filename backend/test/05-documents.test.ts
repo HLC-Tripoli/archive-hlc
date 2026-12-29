@@ -42,7 +42,18 @@ async function createDocument(
   payload: Record<string, unknown>,
   client: AuthedClient = employeeClient,
 ): Promise<{ id: string; reference: string }> {
-  const response = await apiRequest(context.app, client, 'POST', '/documents', { payload });
+  const isOther =
+    payload.type === 'other' ||
+    payload.type === 'internal' ||
+    payload.type === 'minutes' ||
+    payload.type === 'proposal' ||
+    payload.type === 'report' ||
+    payload.type === 'other_attachments';
+  const finalPayload =
+    client === employeeClient && !isOther && payload.sequenceNumber === undefined
+      ? { sequenceNumber: `SQ-${String(payload.reference ?? 'AUTO')}`, ...payload }
+      : payload;
+  const response = await apiRequest(context.app, client, 'POST', '/documents', { payload: finalPayload });
   assert.equal(response.statusCode, 201, response.body);
   return (response.json() as { document: { id: string; reference: string } }).document;
 }
@@ -144,6 +155,7 @@ test('admin may create and clear a document department; an employee cannot choos
   const employeeNull = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
     payload: {
       reference: 'REF-EMP-NULL',
+      sequenceNumber: 'EMP-NULL-1',
       title: 'محاولة بدون إدارة',
       type: 'incoming',
       date: '2026-05-20',
@@ -160,6 +172,7 @@ test('admin may create and clear a document department; an employee cannot choos
   const employeeOther = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
     payload: {
       reference: 'REF-EMP-OTHER',
+      sequenceNumber: 'EMP-OTHER-1',
       title: 'محاولة إدارة أخرى',
       type: 'incoming',
       date: '2026-05-20',
@@ -206,17 +219,64 @@ test('admin may create and clear a document department; an employee cannot choos
   assert.equal((adminCleared.json() as { document: { department: unknown } }).document.department, null);
 });
 
-test('duplicate references are rejected regardless of letter case', async () => {
-  await createDocument({ reference: 'INV-100', title: 'مرجع فريد', type: 'incoming', date: '2026-01-10' });
-
-  const duplicate = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
-    payload: { reference: 'inv-100', title: 'مكرر', type: 'incoming', date: '2026-01-11' },
+test('duplicate reference is allowed when fields differ, but exact duplicate entry is rejected for employees', async () => {
+  await createDocument({
+    reference: 'INV-100',
+    sequenceNumber: '10',
+    title: 'مرجع فريد',
+    type: 'incoming',
+    date: '2026-01-10',
+    sender: 'شركة هاتف ليبيا',
+    recipient: 'الشؤون الإدارية',
+    notes: 'ملاحظة أولى',
   });
-  assert.equal(duplicate.statusCode, 409);
-  assert.equal((duplicate.json() as { error: { code: string } }).error.code, 'duplicate_reference');
+
+  // Same reference (even different case) with different date/title/sequence IS allowed (e.g. email or next year)
+  const sameRefDifferentFields = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
+    payload: {
+      reference: 'inv-100',
+      sequenceNumber: '11',
+      title: 'مراسلة أخرى بنفس الرقم الإشاري',
+      type: 'incoming',
+      date: '2027-01-11',
+    },
+  });
+  assert.equal(sameRefDifferentFields.statusCode, 201, sameRefDifferentFields.body);
+
+  // Exact match across all fields is rejected for employees
+  const exactDuplicate = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
+    payload: {
+      reference: 'inv-100',
+      sequenceNumber: '10',
+      title: 'مرجع فريد',
+      type: 'incoming',
+      date: '2026-01-10',
+      sender: 'شركة هاتف ليبيا',
+      recipient: 'الشؤون الإدارية',
+      notes: 'ملاحظة أولى',
+    },
+  });
+  assert.equal(exactDuplicate.statusCode, 409);
+  assert.equal((exactDuplicate.json() as { error: { code: string } }).error.code, 'duplicate_document');
+
+  // Admin can bypass exact duplicate check
+  const adminBypass = await apiRequest(context.app, adminClient, 'POST', '/documents', {
+    payload: {
+      reference: 'INV-100',
+      sequenceNumber: '10',
+      title: 'مرجع فريد',
+      type: 'incoming',
+      date: '2026-01-10',
+      sender: 'شركة هاتف ليبيا',
+      recipient: 'الشؤون الإدارية',
+      notes: 'ملاحظة أولى',
+      departmentId: employeeDepartmentId,
+    },
+  });
+  assert.equal(adminBypass.statusCode, 201, adminBypass.body);
 });
 
-test('sequence number is optional text and survives create/edit/read/search/sort with leading zeros and letters', async () => {
+test('sequence number is mandatory for employees on incoming/outgoing, optional for admins, and sorts numerically', async () => {
   const created = await createDocument({
     reference: 'SEQ-001',
     sequenceNumber: '  0012/A  ',
@@ -231,13 +291,30 @@ test('sequence number is optional text and survives create/edit/read/search/sort
     '0012/A',
   );
 
-  const blank = await createDocument({
-    reference: 'SEQ-002',
-    sequenceNumber: '   ',
-    title: 'مراسلة بلا رقم تسلسل',
-    type: 'incoming',
-    date: '2026-02-02',
+  // Employee cannot omit sequence number on incoming/outgoing
+  const empBlank = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
+    payload: {
+      reference: 'SEQ-EMP-BLANK',
+      sequenceNumber: '   ',
+      title: 'محاولة بدون رقم تسلسل',
+      type: 'incoming',
+      date: '2026-02-02',
+    },
   });
+  assert.equal(empBlank.statusCode, 400);
+
+  // Admin can create incoming without sequence number
+  const blank = await createDocument(
+    {
+      reference: 'SEQ-002',
+      sequenceNumber: '   ',
+      title: 'مراسلة بلا رقم تسلسل',
+      type: 'incoming',
+      date: '2026-02-02',
+      departmentId: employeeDepartmentId,
+    },
+    adminClient,
+  );
   const blankDetail = await apiRequest(context.app, employeeClient, 'GET', `/documents/${blank.id}`);
   assert.equal(
     (blankDetail.json() as { document: { sequenceNumber: string | null } }).document.sequenceNumber,
@@ -292,7 +369,7 @@ test('sequence number is optional text and survives create/edit/read/search/sort
   assert.equal(bySequenceBody.total, 1);
   assert.equal(bySequenceBody.items[0]!.reference, 'SEQ-001');
 
-  const byLetters = await apiRequest(context.app, employeeClient, 'GET', '/documents?q=A');
+  const byLetters = await apiRequest(context.app, employeeClient, 'GET', '/documents?q=0012/A');
   assert.equal((byLetters.json() as { total: number }).total, 1);
 
   const sorted = await apiRequest(
@@ -329,7 +406,14 @@ test('sequence number is optional text and survives create/edit/read/search/sort
     ['SEQ-013', 'SEQ-001', 'SEQ-012', 'SEQ-010', 'SEQ-011', 'SEQ-002'],
   );
 
-  const cleared = await apiRequest(context.app, employeeClient, 'PATCH', `/documents/${padded.id}`, {
+  // Employee cannot clear sequenceNumber on incoming/outgoing; Admin can
+  const empCleared = await apiRequest(context.app, employeeClient, 'PATCH', `/documents/${padded.id}`, {
+    payload: { sequenceNumber: '   ' },
+  });
+  assert.equal(empCleared.statusCode, 400);
+  assert.equal((empCleared.json() as { error: { code: string } }).error.code, 'invalid_sequence_number');
+
+  const cleared = await apiRequest(context.app, adminClient, 'PATCH', `/documents/${padded.id}`, {
     payload: { sequenceNumber: '   ' },
   });
   assert.equal(cleared.statusCode, 200);
@@ -581,8 +665,8 @@ test('additional document types (other, minutes, proposal, report) allow optiona
   assert.equal(otherDoc.reference, null);
   assert.equal(otherDoc.title, 'مراسلة أخرى بدون رقم إشاري وبموضوع إلزامي');
 
-  // إنشاء محضر اجتماع ومقترح وتقرير بحقول جزئية مع عنوان موضوع فقط
-  for (const t of ['minutes', 'proposal', 'report'] as const) {
+  // إنشاء مراسلة داخلية ومحضر اجتماع ومقترح وتقرير بحقول جزئية مع عنوان موضوع فقط
+  for (const t of ['internal', 'minutes', 'proposal', 'report', 'plans', 'bill_of_quantities', 'final_handover', 'costs', 'field_visit_report'] as const) {
     const res = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
       payload: {
         type: t,
@@ -596,20 +680,72 @@ test('additional document types (other, minutes, proposal, report) allow optiona
     assert.equal(data.reference, null);
   }
 
-  // التحقق من الاستعلام بـ types المتعددة لصفحة مراسلات أخرى
+  // الملاحظات إلزامية للمستخدم العادي عند إنشاء مراسلة داخلية أو أي من الأنواع الخمسة الجديدة
+  const internalMissingNotes = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
+    payload: {
+      type: 'internal',
+      title: 'مراسلة داخلية بدون ملاحظات',
+    },
+  });
+  assert.equal(internalMissingNotes.statusCode, 400);
+  assert.equal(
+    (internalMissingNotes.json() as { error: { code: string } }).error.code,
+    'missing_notes',
+  );
+
+  const plansMissingNotes = await apiRequest(context.app, employeeClient, 'POST', '/documents', {
+    payload: {
+      type: 'plans',
+      title: 'مخطط بدون ملاحظات',
+    },
+  });
+  assert.equal(plansMissingNotes.statusCode, 400);
+  assert.equal(
+    (plansMissingNotes.json() as { error: { code: string } }).error.code,
+    'missing_notes',
+  );
+
+  // التحقق من الاستعلام بـ types المتعددة لصفحة مستندات أخرى
   const multiRes = await apiRequest(
     context.app,
     employeeClient,
     'GET',
-    '/documents?types=other,minutes,proposal,report',
+    '/documents?types=other,internal,minutes,proposal,report,plans,bill_of_quantities,final_handover,costs,field_visit_report',
   );
   assert.equal(multiRes.statusCode, 200);
   const multiItems = (multiRes.json() as { items: Array<{ type: string }> }).items;
   const returnedTypes = new Set(multiItems.map((i) => i.type));
   assert.ok(returnedTypes.has('other'));
+  assert.ok(returnedTypes.has('internal'));
+  assert.ok(returnedTypes.has('plans'));
+  assert.ok(returnedTypes.has('bill_of_quantities'));
+  assert.ok(returnedTypes.has('final_handover'));
+  assert.ok(returnedTypes.has('costs'));
+  assert.ok(returnedTypes.has('field_visit_report'));
+
   assert.ok(returnedTypes.has('minutes'));
   assert.ok(returnedTypes.has('proposal'));
   assert.ok(returnedTypes.has('report'));
+
+  // التحقق من إحصاءات لوحة المعلومات للأنواع الخمسة الجديدة والنوع الداخلي ضمن مستندات أخرى
+  const statsRes = await apiRequest(context.app, employeeClient, 'GET', '/stats/dashboard');
+  assert.equal(statsRes.statusCode, 200);
+  const dashStats = statsRes.json() as {
+    other: number;
+    internal: number;
+    plans: number;
+    billOfQuantities: number;
+    finalHandover: number;
+    costs: number;
+    fieldVisitReport: number;
+  };
+  assert.ok(dashStats.internal >= 1);
+  assert.ok(dashStats.other >= dashStats.internal);
+  assert.equal(dashStats.plans, 1);
+  assert.equal(dashStats.billOfQuantities, 1);
+  assert.equal(dashStats.finalHandover, 1);
+  assert.equal(dashStats.costs, 1);
+  assert.equal(dashStats.fieldVisitReport, 1);
 
   // التحقق من البحث في حقل الملاحظات (notes)
   const searchRes = await apiRequest(
@@ -819,7 +955,10 @@ test('GET /documents supports normalized separator search, uploader/file/type/da
     },
   });
   assert.equal(createRes.statusCode, 201, createRes.body);
-  const docId = (createRes.json() as { document: { id: string } }).document.id;
+  const createdDetail = (createRes.json() as { document: { id: string; hasEdits: boolean; lastEditedAt: string | null } }).document;
+  const docId = createdDetail.id;
+  assert.equal(createdDetail.hasEdits, false);
+  assert.equal(createdDetail.lastEditedAt, null);
 
   await context.pool.query(
     `INSERT INTO document_files
@@ -854,4 +993,177 @@ test('GET /documents supports normalized separator search, uploader/file/type/da
     assert.equal(body.total, 1, `expected total=1 for q=${q}, got ${body.total}`);
     assert.equal(body.items[0]?.id, docId, `expected doc match for q=${q}`);
   }
+});
+
+test('POST /documents/:id/history/:auditId/restore rewinds document state and deletes newer edits', async () => {
+  const deptA = await createDepartment('إدارة الاستعادة أ');
+  const deptB = await createDepartment('إدارة الاستعادة ب');
+  await createTestUser(context.pool, {
+    username: 'restore-editor',
+    role: 'employee',
+    departmentId: deptA,
+    permissions: ['view', 'create', 'edit'],
+  });
+  await createTestUser(context.pool, {
+    username: 'restore-viewer',
+    role: 'employee',
+    departmentId: deptA,
+    permissions: ['view'],
+  });
+  await createTestUser(context.pool, {
+    username: 'restore-other-dept',
+    role: 'employee',
+    departmentId: deptB,
+    permissions: ['view', 'edit'],
+  });
+  const editorClient = await loginClient(context.app, 'restore-editor');
+  const viewerClient = await loginClient(context.app, 'restore-viewer');
+  const otherClient = await loginClient(context.app, 'restore-other-dept');
+
+  const createRes = await apiRequest(context.app, editorClient, 'POST', '/documents', {
+    payload: {
+      reference: 'REST-EDIT-1',
+      sequenceNumber: 'RE-1',
+      title: 'العنوان الأول',
+      type: 'outgoing',
+      date: '2026-12-10',
+      sender: 'إدارة الموارد',
+      recipient: 'شركة هاتف ليبيا',
+      notes: 'ملاحظة أولى',
+    },
+  });
+  assert.equal(createRes.statusCode, 201, createRes.body);
+  const createdDetail = (createRes.json() as { document: { id: string; hasEdits: boolean; lastEditedAt: string | null } }).document;
+  const docId = createdDetail.id;
+  assert.equal(createdDetail.hasEdits, false);
+  assert.equal(createdDetail.lastEditedAt, null);
+
+  // Verify party-options & sender/recipient exact filtering
+  const partiesRes = await apiRequest(context.app, editorClient, 'GET', '/documents/party-options');
+  assert.equal(partiesRes.statusCode, 200);
+  const parties = partiesRes.json() as { senders: string[]; recipients: string[] };
+  assert.ok(parties.senders.includes('إدارة الموارد'));
+  assert.ok(parties.recipients.includes('شركة هاتف ليبيا'));
+
+  const filteredSender = await apiRequest(
+    context.app,
+    editorClient,
+    'GET',
+    `/documents?sender=${encodeURIComponent('إدارة الموارد')}&recipient=${encodeURIComponent('شركة هاتف ليبيا')}`,
+  );
+  assert.equal(filteredSender.statusCode, 200);
+  assert.equal((filteredSender.json() as { total: number }).total, 1);
+
+  const patch1 = await apiRequest(context.app, editorClient, 'PATCH', `/documents/${docId}`, {
+    payload: { title: 'العنوان الثاني' },
+  });
+  assert.equal(patch1.statusCode, 200, patch1.body);
+
+  const patch2 = await apiRequest(context.app, editorClient, 'PATCH', `/documents/${docId}`, {
+    payload: { notes: 'ملاحظة معدلة أحدث' },
+  });
+  assert.equal(patch2.statusCode, 200, patch2.body);
+
+  const histBefore = await apiRequest(context.app, editorClient, 'GET', `/documents/${docId}/history`);
+  assert.equal(histBefore.statusCode, 200, histBefore.body);
+  const updatedEvents = (histBefore.json() as { events: Array<{ id: string; action: string }> }).events.filter(
+    (e) => e.action === 'document.updated',
+  );
+  assert.equal(updatedEvents.length, 2);
+  // Oldest edit (patch1) is the last in DESC order
+  const firstEdit = updatedEvents[updatedEvents.length - 1]!;
+
+  // Viewer without edit permission gets 403; other department gets 404
+  const forbiddenRes = await apiRequest(
+    context.app,
+    viewerClient,
+    'POST',
+    `/documents/${docId}/history/${firstEdit.id}/restore`,
+    { payload: { target: 'before' } },
+  );
+  assert.equal(forbiddenRes.statusCode, 403);
+
+  const isolatedRes = await apiRequest(
+    context.app,
+    otherClient,
+    'POST',
+    `/documents/${docId}/history/${firstEdit.id}/restore`,
+    { payload: { target: 'before' } },
+  );
+  assert.equal(isolatedRes.statusCode, 404);
+
+  // Rewind to before patch1 -> reverts BOTH patch2's notes and patch1's title, deletes both edit rows
+  const restoreBefore = await apiRequest(
+    context.app,
+    editorClient,
+    'POST',
+    `/documents/${docId}/history/${firstEdit.id}/restore`,
+    { payload: { target: 'before' } },
+  );
+  assert.equal(restoreBefore.statusCode, 200, restoreBefore.body);
+  const beforeBody = restoreBefore.json() as {
+    status: string;
+    deletedEventsCount: number;
+    document: { title: string; notes: string };
+  };
+  assert.equal(beforeBody.status, 'restored');
+  assert.equal(beforeBody.deletedEventsCount, 2);
+  assert.equal(beforeBody.document.title, 'العنوان الأول');
+  assert.equal(beforeBody.document.notes, 'ملاحظة أولى');
+  assert.equal((beforeBody.document as { hasEdits?: boolean }).hasEdits, false);
+
+  const histAfter = await apiRequest(context.app, editorClient, 'GET', `/documents/${docId}/history`);
+  const eventsAfter = (histAfter.json() as { events: Array<{ id: string; action: string }> }).events;
+  assert.equal(eventsAfter.filter((e) => e.action === 'document.updated').length, 0);
+  assert.equal(eventsAfter.filter((e) => e.action === 'document.edit_restored').length, 0);
+  assert.equal(eventsAfter.filter((e) => e.action === 'document.created').length, 1);
+
+  // Users department filter check
+  const deptUsersRes = await apiRequest(context.app, adminClient, 'GET', `/users?departmentId=${deptA}`);
+  assert.equal(deptUsersRes.statusCode, 200);
+  assert.equal((deptUsersRes.json() as { total: number }).total, 2);
+  const unassignedRes = await apiRequest(context.app, adminClient, 'GET', '/users?departmentId=none');
+  assert.equal(unassignedRes.statusCode, 200);
+  assert.ok((unassignedRes.json() as { total: number }).total >= 1);
+
+  // Verify target: 'point' restores to creation point cleanly and deletes newer edits
+  const p1 = await apiRequest(context.app, editorClient, 'PATCH', `/documents/${docId}`, {
+    payload: { title: 'نقطة 1' },
+  });
+  assert.equal(p1.statusCode, 200);
+  const p2 = await apiRequest(context.app, editorClient, 'PATCH', `/documents/${docId}`, {
+    payload: { title: 'نقطة 2' },
+  });
+  assert.equal(p2.statusCode, 200);
+  const histPoint = await apiRequest(context.app, editorClient, 'GET', `/documents/${docId}/history`);
+  const histEvents = (histPoint.json() as { events: Array<{ id: string; action: string }> }).events;
+  const createdEvent = histEvents.find((e) => e.action === 'document.created')!;
+  const editsDesc = histEvents.filter((e) => e.action === 'document.updated');
+  assert.equal(editsDesc.length, 2);
+
+  // Restore to point 1 (older edit) -> removes only point 2
+  const restoreToEdit1 = await apiRequest(
+    context.app,
+    editorClient,
+    'POST',
+    `/documents/${docId}/history/${editsDesc[1]!.id}/restore`,
+    { payload: { target: 'point' } },
+  );
+  assert.equal(restoreToEdit1.statusCode, 200, restoreToEdit1.body);
+  assert.equal((restoreToEdit1.json() as { deletedEventsCount: number }).deletedEventsCount, 1);
+  assert.equal((restoreToEdit1.json() as { document: { title: string; hasEdits: boolean } }).document.title, 'نقطة 1');
+  assert.equal((restoreToEdit1.json() as { document: { hasEdits: boolean } }).document.hasEdits, true);
+
+  // Restore to creation point -> removes remaining edit and clears hasEdits
+  const restoreToCreated = await apiRequest(
+    context.app,
+    editorClient,
+    'POST',
+    `/documents/${docId}/history/${createdEvent.id}/restore`,
+    { payload: { target: 'point' } },
+  );
+  assert.equal(restoreToCreated.statusCode, 200, restoreToCreated.body);
+  assert.equal((restoreToCreated.json() as { deletedEventsCount: number }).deletedEventsCount, 1);
+  assert.equal((restoreToCreated.json() as { document: { title: string; hasEdits: boolean } }).document.title, 'العنوان الأول');
+  assert.equal((restoreToCreated.json() as { document: { hasEdits: boolean } }).document.hasEdits, false);
 });
