@@ -6,7 +6,7 @@
     <title>هاتف ليبيا - الأرشيف الإلكتروني</title>
     <meta name="theme-color" content="#f4f6f9" />
     <script src="./js/theme-pre.js"></script>
-    <link rel="stylesheet" href="./css/style.css?v=1.0.73l" />
+    <link rel="stylesheet" href="./css/style.css?v=1.0.73m" />
     <link rel="icon" href="./img/logo.svg" />
     <meta name="referrer" content="same-origin" />
   </head>
@@ -721,14 +721,42 @@
                 placeholder="مثال: صيانة مجدولة للمنظومة"
               />
               <label for="broadcastBody" data-i18n="broadcast_body_label">نص الرسالة *</label>
-              <textarea
-                id="broadcastBody"
-                rows="3"
-                maxlength="4000"
-                required
-                data-i18n-placeholder="broadcast_body_placeholder"
-                placeholder="اكتب نص الإشعار الذي سيظهر للمستلمين..."
-              ></textarea>
+              <div class="md-editor" id="broadcastMdEditor">
+                <div class="md-editor-header">
+                  <div class="md-editor-tabs" role="tablist">
+                    <button type="button" class="md-tab-btn active" role="tab" aria-selected="true" data-md-tab="write" data-i18n="md_tab_write">كتابة</button>
+                    <button type="button" class="md-tab-btn" role="tab" aria-selected="false" data-md-tab="preview" data-i18n="md_tab_preview">معاينة</button>
+                  </div>
+                  <div class="md-toolbar" role="toolbar" aria-label="أدوات التنسيق">
+                    <button type="button" class="md-tool-btn" data-md-action="heading" title="عنوان (Heading)" aria-label="عنوان">H</button>
+                    <button type="button" class="md-tool-btn" data-md-action="bold" title="عريض (Bold)" aria-label="عريض"><strong>B</strong></button>
+                    <button type="button" class="md-tool-btn" data-md-action="italic" title="مائل (Italic)" aria-label="مائل"><em>I</em></button>
+                    <button type="button" class="md-tool-btn" data-md-action="strike" title="يتوسطه خط" aria-label="يتوسطه خط"><s>S</s></button>
+                    <button type="button" class="md-tool-btn" data-md-action="quote" title="اقتباس" aria-label="اقتباس">❝</button>
+                    <button type="button" class="md-tool-btn" data-md-action="ul" title="قائمة نقطية" aria-label="قائمة نقطية">•</button>
+                    <button type="button" class="md-tool-btn" data-md-action="ol" title="قائمة مرقمة" aria-label="قائمة مرقمة">1.</button>
+                    <button type="button" class="md-tool-btn" data-md-action="code" title="شيفرة / كود" aria-label="كود">&lt;/&gt;</button>
+                    <button type="button" class="md-tool-btn" data-md-action="link" title="رابط" aria-label="رابط">🔗</button>
+                    <button type="button" class="md-tool-btn md-tool-file-btn" id="broadcastUploadMdBtn" title="استيراد ملف Markdown (.md)" data-i18n-title="md_upload_file_title">📄 .md</button>
+                    <button type="button" class="md-tool-btn md-tool-file-btn" id="broadcastUploadImageBtn" title="إرفاق صور" data-i18n-title="md_upload_image_title">🖼️ صورة</button>
+                  </div>
+                </div>
+                <input type="file" id="broadcastMdFileInput" accept=".md,.markdown,.txt,text/markdown,text/plain" hidden />
+                <input type="file" id="broadcastImageInput" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden />
+                <textarea
+                  id="broadcastBody"
+                  rows="6"
+                  maxlength="20000"
+                  required
+                  data-i18n-placeholder="broadcast_body_placeholder"
+                  placeholder="اكتب نص الإشعار بصيغة Markdown (يمكنك لصق أو سحب الصور مباشرة هنا)..."
+                ></textarea>
+                <div id="broadcastBodyPreview" class="md-preview md-rendered" hidden></div>
+                <div class="md-editor-footer">
+                  <span data-i18n="md_editor_hint">يدعم تنسيق Markdown (عناوين، قوائم، جداول، روابط) ولصق أو سحب الصور مباشرة.</span>
+                </div>
+              </div>
+              <div id="broadcastDraftAttachments" class="broadcast-draft-attachments" hidden></div>
               <label class="checkbox-field broadcast-popup-toggle" for="broadcastIsPopup">
                 <input type="checkbox" id="broadcastIsPopup" />
                 <span data-i18n="broadcast_is_popup_label">📢 إظهار كإعلان منبثق كبير على شاشة المستهدفين</span>
@@ -1679,7 +1707,8 @@
           <button type="button" class="close-button" id="closeNotificationViewModal" aria-label="إغلاق" data-i18n-aria="close">✕</button>
         </div>
         <div class="notif-view-meta" id="notifViewMeta"></div>
-        <div class="notif-view-body" id="notifViewBody"></div>
+        <div class="notif-view-body md-rendered" id="notifViewBody"></div>
+        <div class="notif-attachments-gallery" id="notifViewGallery" hidden></div>
         <div class="form-actions">
           <button type="button" class="button secondary-button" id="closeNotificationViewModalBtn" data-i18n="close">إغلاق</button>
         </div>
@@ -1773,14 +1802,15 @@
           <span class="announcement-counter" id="announcementPopupCounter" hidden></span>
         </div>
         <div class="announcement-meta" id="announcementPopupMeta"></div>
-        <div class="announcement-body" id="announcementPopupBody"></div>
+        <div class="announcement-body md-rendered" id="announcementPopupBody"></div>
+        <div class="notif-attachments-gallery announcement-gallery" id="announcementPopupGallery" hidden></div>
         <div class="form-actions announcement-actions">
           <button type="button" class="button" id="announcementPopupDismissBtn" data-i18n="announcement_dismiss_btn">فهمت / إغلاق</button>
         </div>
       </div>
     </div>
 
-    <script src="./js/i18n.js?v=1.0.73l"></script>
-    <script src="./js/script.js?v=1.0.73l"></script>
+    <script src="./js/i18n.js?v=1.0.73m"></script>
+    <script src="./js/script.js?v=1.0.73m"></script>
   </body>
 </html>

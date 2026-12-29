@@ -250,6 +250,7 @@
     broadcastSelectedUserIds: new Set(),
     broadcastUserSearch: "",
     broadcastUserDeptFilter: "",
+    broadcastDraftAttachments: [],
     pendingPopupNotifications: [],
     activePopupNotificationId: null,
     scannedPages: [],
@@ -5572,6 +5573,217 @@
     }
   }
 
+  function isSafeMarkdownLinkUrl(rawUrl) {
+    var trimmed = String(rawUrl || "").trim();
+    if (!trimmed) return false;
+    if (/^\/api\/v1\/notifications\/broadcast-images\/[0-9a-f-]{36}$/i.test(trimmed)) return true;
+    return /^(https?:\/\/|mailto:)/i.test(trimmed);
+  }
+
+  function isSafeMarkdownImageUrl(rawUrl) {
+    var trimmed = String(rawUrl || "").trim();
+    if (!trimmed) return false;
+    if (/^\/api\/v1\/notifications\/broadcast-images\/[0-9a-f-]{36}$/i.test(trimmed)) return true;
+    return /^https?:\/\//i.test(trimmed);
+  }
+
+  function renderMarkdownInline(escapedText) {
+    var tokens = [];
+    var text = escapedText.replace(/`([^`\n]+)`/g, function (_, code) {
+      var idx = tokens.length;
+      tokens.push("<code>" + code + "</code>");
+      return "\x00MDTOK" + idx + "\x00";
+    });
+    // Images: ![alt](url)
+    text = text.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, function (_, alt, rawUrl) {
+      var unescapedUrl = rawUrl.replace(/&amp;/g, "&");
+      if (!isSafeMarkdownImageUrl(unescapedUrl)) return alt || "";
+      var idx = tokens.length;
+      tokens.push(
+        '<img src="' + escapeHTML(unescapedUrl) + '" alt="' + alt + '" class="md-inline-image" data-md-preview-img="1" data-md-img-name="' + alt + '" loading="lazy" />'
+      );
+      return "\x00MDTOK" + idx + "\x00";
+    });
+    // Links: [label](url)
+    text = text.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function (_, label, rawUrl) {
+      var unescapedUrl = rawUrl.replace(/&amp;/g, "&");
+      if (!isSafeMarkdownLinkUrl(unescapedUrl)) return label;
+      var idx = tokens.length;
+      tokens.push(
+        '<a href="' + escapeHTML(unescapedUrl) + '" target="_blank" rel="noopener noreferrer">' + label + "</a>"
+      );
+      return "\x00MDTOK" + idx + "\x00";
+    });
+    text = text.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+    text = text.replace(/__([^_\n]+)__/g, "<strong>$1</strong>");
+    text = text.replace(/~~([^~\n]+)~~/g, "<del>$1</del>");
+    text = text.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
+    text = text.replace(/(^|[^_])_([^_\n]+)_(?!_)/g, "$1<em>$2</em>");
+    return text.replace(/\x00MDTOK(\d+)\x00/g, function (_, i) {
+      return tokens[Number(i)] || "";
+    });
+  }
+
+  function renderMarkdownSafe(raw) {
+    var src = String(raw || "").replace(/\r\n?/g, "\n");
+    if (!src.trim()) return "";
+    // Extract fenced code blocks before line parsing
+    var codeBlocks = [];
+    src = src.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, function (_, lang, code) {
+      var idx = codeBlocks.length;
+      codeBlocks.push("<pre><code>" + escapeHTML(code.replace(/\n$/, "")) + "</code></pre>");
+      return "\n\x00MDBLOCK" + idx + "\x00\n";
+    });
+
+    var lines = src.split("\n");
+    var html = [];
+    var i = 0;
+
+    function isTableDivider(line) {
+      return /^\|?[\s:|-]+\|[\s:|-]*$/.test(line.trim()) && line.indexOf("-") !== -1;
+    }
+    function splitTableRow(line) {
+      var cleaned = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+      return cleaned.split("|").map(function (c) { return c.trim(); });
+    }
+
+    while (i < lines.length) {
+      var line = lines[i];
+      var trimmed = line.trim();
+      if (!trimmed) {
+        i += 1;
+        continue;
+      }
+      var blockMatch = trimmed.match(/^\x00MDBLOCK(\d+)\x00$/);
+      if (blockMatch) {
+        html.push(codeBlocks[Number(blockMatch[1])] || "");
+        i += 1;
+        continue;
+      }
+      // Horizontal rule
+      if (/^(?:---+|\*\*\*+|___+)$/.test(trimmed)) {
+        html.push("<hr />");
+        i += 1;
+        continue;
+      }
+      // Heading
+      var headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/);
+      if (headingMatch) {
+        var lvl = headingMatch[1].length;
+        html.push("<h" + lvl + ">" + renderMarkdownInline(escapeHTML(headingMatch[2])) + "</h" + lvl + ">");
+        i += 1;
+        continue;
+      }
+      // Blockquote
+      if (/^>\s?/.test(trimmed)) {
+        var qLines = [];
+        while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+          qLines.push(renderMarkdownInline(escapeHTML(lines[i].trim().replace(/^>\s?/, ""))));
+          i += 1;
+        }
+        html.push("<blockquote>" + qLines.join("<br />") + "</blockquote>");
+        continue;
+      }
+      // Table
+      if (trimmed.indexOf("|") !== -1 && i + 1 < lines.length && isTableDivider(lines[i + 1])) {
+        var headers = splitTableRow(trimmed);
+        i += 2;
+        var thead = "<thead><tr>" + headers.map(function (h) {
+          return "<th>" + renderMarkdownInline(escapeHTML(h)) + "</th>";
+        }).join("") + "</tr></thead>";
+        var tbodyRows = [];
+        while (i < lines.length && lines[i].trim().indexOf("|") !== -1) {
+          var cells = splitTableRow(lines[i].trim());
+          tbodyRows.push("<tr>" + headers.map(function (_, colIdx) {
+            return "<td>" + renderMarkdownInline(escapeHTML(cells[colIdx] || "")) + "</td>";
+          }).join("") + "</tr>");
+          i += 1;
+        }
+        html.push("<table>" + thead + "<tbody>" + tbodyRows.join("") + "</tbody></table>");
+        continue;
+      }
+      // Unordered / task list
+      if (/^[-*+]\s+/.test(trimmed)) {
+        var ulItems = [];
+        while (i < lines.length && /^[-*+]\s+/.test(lines[i].trim())) {
+          var content = lines[i].trim().replace(/^[-*+]\s+/, "");
+          var taskMatch = content.match(/^\[([ xX])\]\s+(.*)$/);
+          if (taskMatch) {
+            var checked = taskMatch[1].toLowerCase() === "x" ? " checked" : "";
+            ulItems.push('<li><input type="checkbox" class="md-task-box" disabled' + checked + " />" + renderMarkdownInline(escapeHTML(taskMatch[2])) + "</li>");
+          } else {
+            ulItems.push("<li>" + renderMarkdownInline(escapeHTML(content)) + "</li>");
+          }
+          i += 1;
+        }
+        html.push("<ul>" + ulItems.join("") + "</ul>");
+        continue;
+      }
+      // Ordered list
+      if (/^\d+\.\s+/.test(trimmed)) {
+        var olItems = [];
+        while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+          olItems.push("<li>" + renderMarkdownInline(escapeHTML(lines[i].trim().replace(/^\d+\.\s+/, ""))) + "</li>");
+          i += 1;
+        }
+        html.push("<ol>" + olItems.join("") + "</ol>");
+        continue;
+      }
+      // Paragraph
+      var pLines = [];
+      while (
+        i < lines.length &&
+        lines[i].trim() !== "" &&
+        !/^\x00MDBLOCK(\d+)\x00$/.test(lines[i].trim()) &&
+        !/^(#{1,6})\s+/.test(lines[i].trim()) &&
+        !/^>\s?/.test(lines[i].trim()) &&
+        !/^[-*+]\s+/.test(lines[i].trim()) &&
+        !/^\d+\.\s+/.test(lines[i].trim()) &&
+        !/^(?:---+|\*\*\*+|___+)$/.test(lines[i].trim())
+      ) {
+        pLines.push(renderMarkdownInline(escapeHTML(lines[i])));
+        i += 1;
+      }
+      html.push("<p>" + pLines.join("<br />") + "</p>");
+    }
+    return html.join("");
+  }
+
+  function stripMarkdownPlain(raw) {
+    return String(raw || "")
+      .replace(/```[\s\S]*?```/g, " ")
+      .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/^[#>*\-+\d.]+\s+/gm, "")
+      .replace(/[`*_~]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function renderBroadcastGallery(galleryEl, bodyText, attachments) {
+    if (!galleryEl) return;
+    var list = Array.isArray(attachments) ? attachments : [];
+    var text = String(bodyText || "");
+    var nonInline = list.filter(function (att) {
+      return att && att.url && text.indexOf(att.url) === -1;
+    });
+    if (!nonInline.length) {
+      galleryEl.innerHTML = "";
+      galleryEl.hidden = true;
+      return;
+    }
+    galleryEl.innerHTML = nonInline
+      .map(function (att) {
+        return (
+          '<img src="' + escapeHTML(att.url) + '" alt="' + escapeHTML(att.name || "") +
+          '" class="notif-gallery-img" data-md-preview-img="1" data-md-img-name="' +
+          escapeHTML(att.name || "") + '" loading="lazy" />'
+        );
+      })
+      .join("");
+    galleryEl.hidden = false;
+  }
+
   function getBroadcastAudienceLabel(audience) {
     if (audience === "employees") return _t("broadcast_audience_employees");
     if (audience === "admins") return _t("broadcast_audience_admins");
@@ -5602,8 +5814,9 @@
       el("announcementPopupMeta").hidden = metaParts.length === 0;
     }
     if (el("announcementPopupBody")) {
-      el("announcementPopupBody").textContent = item.body || "";
+      el("announcementPopupBody").innerHTML = renderMarkdownSafe(item.body || "");
     }
+    renderBroadcastGallery(el("announcementPopupGallery"), item.body || "", item.attachments || []);
     var counter = el("announcementPopupCounter");
     if (counter) {
       if (totalPending > 1) {
@@ -5698,8 +5911,9 @@
       el("notifViewMeta").hidden = metaParts.length === 0;
     }
     if (el("notifViewBody")) {
-      el("notifViewBody").textContent = opts.body || "";
+      el("notifViewBody").innerHTML = renderMarkdownSafe(opts.body || "");
     }
+    renderBroadcastGallery(el("notifViewGallery"), opts.body || "", opts.attachments || []);
     showModal("notificationViewModal");
   }
 
@@ -5808,12 +6022,19 @@
       var unreadClass = item.isRead ? "" : " unread";
       var icon = getNotificationIcon(item.type);
       var timeStr = formatRelativeTime(item.createdAt);
+      var hasImages =
+        (Array.isArray(item.attachments) && item.attachments.length > 0) ||
+        Boolean(item.metadata && item.metadata.hasImages);
+      var imgBadge = hasImages
+        ? ' <span class="notif-img-badge" title="' + escapeHTML(_t("md_images_badge")) + '">📷</span>'
+        : "";
+      var plainBody = stripMarkdownPlain(item.body || "");
       html +=
         '<div class="notification-item' + unreadClass + '" data-id="' + escapeHTML(item.id) + '" data-link="' + escapeHTML(item.link || "") + '">' +
         '  <span class="notification-icon" aria-hidden="true">' + icon + '</span>' +
         '  <div class="notification-content">' +
-        '    <div class="notification-item-title">' + escapeHTML(item.title) + '</div>' +
-        '    <div class="notification-item-body">' + escapeHTML(item.body) + '</div>' +
+        '    <div class="notification-item-title">' + escapeHTML(item.title) + imgBadge + '</div>' +
+        '    <div class="notification-item-body">' + escapeHTML(plainBody) + '</div>' +
         '    <div class="notification-item-time">' + escapeHTML(timeStr) + '</div>' +
         '  </div>' +
         '  <div class="notification-item-actions">' +
@@ -5875,6 +6096,7 @@
             type: itemObj.type,
             title: itemObj.title,
             body: itemObj.body,
+            attachments: itemObj.attachments || [],
             senderName: itemObj.actorName || null,
             audience: itemObj.metadata && itemObj.metadata.audience ? itemObj.metadata.audience : null,
             createdAt: itemObj.createdAt
@@ -6151,11 +6373,15 @@
         var popupBadge = item.isPopup
           ? '<span class="broadcast-popup-badge">📢 ' + escapeHTML(_t("broadcast_popup_badge")) + "</span>"
           : "";
+        var imgCount = Array.isArray(item.attachments) ? item.attachments.length : 0;
+        var imgBadge = imgCount
+          ? '<span class="notif-img-badge" title="' + escapeHTML(_t("md_images_badge")) + '"> 📷 ' + imgCount + "</span>"
+          : "";
         var targetDetail = formatBroadcastTargetDetail(item);
         return (
           "<tr>" +
           '<td class="col-select"><input type="checkbox" class="broadcast-select-checkbox" data-id="' + escapeHTML(item.id) + '" aria-label="select"' + checked + " /></td>" +
-          "<td><strong>" + escapeHTML(item.title) + "</strong>" + popupBadge + "</td>" +
+          "<td><strong>" + escapeHTML(item.title) + "</strong>" + popupBadge + imgBadge + "</td>" +
           '<td><span class="broadcast-audience-badge">' + escapeHTML(getBroadcastAudienceLabel(item.audience)) + "</span>" +
           (targetDetail ? '<span class="broadcast-target-detail">' + escapeHTML(targetDetail) + "</span>" : "") +
           "</td>" +
@@ -6214,6 +6440,116 @@
     }
   }
 
+  function insertTextAtCursor(textarea, snippet) {
+    if (!textarea) return;
+    var start = textarea.selectionStart != null ? textarea.selectionStart : textarea.value.length;
+    var end = textarea.selectionEnd != null ? textarea.selectionEnd : textarea.value.length;
+    textarea.value = textarea.value.slice(0, start) + snippet + textarea.value.slice(end);
+    var pos = start + snippet.length;
+    textarea.selectionStart = pos;
+    textarea.selectionEnd = pos;
+    textarea.focus();
+  }
+
+  function applyBroadcastMdAction(action) {
+    var ta = el("broadcastBody");
+    if (!ta) return;
+    var start = ta.selectionStart != null ? ta.selectionStart : 0;
+    var end = ta.selectionEnd != null ? ta.selectionEnd : 0;
+    var selected = ta.value.slice(start, end);
+    var replacement = selected;
+    if (action === "heading") replacement = "## " + (selected || "عنوان");
+    else if (action === "bold") replacement = "**" + (selected || "نص عريض") + "**";
+    else if (action === "italic") replacement = "*" + (selected || "نص مائل") + "*";
+    else if (action === "strike") replacement = "~~" + (selected || "نص") + "~~";
+    else if (action === "quote") replacement = "> " + (selected || "اقتباس");
+    else if (action === "ul") replacement = "- " + (selected || "عنصر");
+    else if (action === "ol") replacement = "1. " + (selected || "عنصر");
+    else if (action === "code") replacement = selected.indexOf("\n") !== -1 ? "```\n" + selected + "\n```" : "`" + (selected || "كود") + "`";
+    else if (action === "link") replacement = "[" + (selected || "نص الرابط") + "](https://)";
+    ta.value = ta.value.slice(0, start) + replacement + ta.value.slice(end);
+    ta.focus();
+    ta.selectionStart = start;
+    ta.selectionEnd = start + replacement.length;
+  }
+
+  function setBroadcastEditorTab(tab) {
+    var isPreview = tab === "preview";
+    var ta = el("broadcastBody");
+    var preview = el("broadcastBodyPreview");
+    document.querySelectorAll("#broadcastMdEditor .md-tab-btn").forEach(function (btn) {
+      var active = btn.dataset.mdTab === tab;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    if (ta) ta.hidden = isPreview;
+    if (preview) {
+      preview.hidden = !isPreview;
+      if (isPreview) {
+        var html = renderMarkdownSafe(ta ? ta.value : "");
+        preview.innerHTML = html || '<div class="empty">' + escapeHTML(_t("md_preview_empty")) + "</div>";
+      }
+    }
+  }
+
+  function renderBroadcastDraftAttachments() {
+    var container = el("broadcastDraftAttachments");
+    if (!container) return;
+    var list = state.broadcastDraftAttachments || [];
+    if (!list.length) {
+      container.innerHTML = "";
+      container.hidden = true;
+      return;
+    }
+    container.innerHTML = list
+      .map(function (att) {
+        return (
+          '<div class="broadcast-draft-chip">' +
+          '<img src="' + escapeHTML(att.url) + '" alt="' + escapeHTML(att.name) + '" class="broadcast-draft-thumb" data-md-preview-img="1" data-md-img-name="' + escapeHTML(att.name) + '" />' +
+          '<div class="broadcast-draft-meta">' +
+          "<strong>" + escapeHTML(att.name) + "</strong>" +
+          "<small>" + escapeHTML(formatBytes(att.sizeBytes)) + "</small>" +
+          "</div>" +
+          '<div class="broadcast-draft-actions">' +
+          '<button type="button" class="small-button secondary-button" data-draft-img-action="insert" data-id="' + escapeHTML(att.id) + '">' + escapeHTML(_t("md_insert_image")) + "</button>" +
+          '<button type="button" class="small-button delete-button" data-draft-img-action="remove" data-id="' + escapeHTML(att.id) + '" aria-label="remove">✕</button>' +
+          "</div></div>"
+        );
+      })
+      .join("");
+    container.hidden = false;
+  }
+
+  async function uploadBroadcastImages(fileList, insertInline) {
+    var files = Array.prototype.slice.call(fileList || []).filter(function (f) {
+      return f && /^image\/(png|jpeg|webp|gif)$/i.test(f.type || "");
+    });
+    if (!files.length) return;
+    toast(_t("md_uploading_image"));
+    var uploadedCount = 0;
+    for (var i = 0; i < files.length; i += 1) {
+      var fd = new FormData();
+      fd.append("file", files[i]);
+      try {
+        var res = await api.postForm("/notifications/broadcast-images", fd);
+        if (res && res.id) {
+          state.broadcastDraftAttachments.push(res);
+          uploadedCount += 1;
+          if (insertInline) {
+            var alt = String(res.name || "image").replace(/[\[\]]/g, "");
+            insertTextAtCursor(el("broadcastBody"), "\n![" + alt + "](" + res.url + ")\n");
+          }
+        }
+      } catch (err) {
+        toast(errorMessage(err), "error");
+      }
+    }
+    renderBroadcastDraftAttachments();
+    if (uploadedCount > 0) {
+      toast(_t("md_image_uploaded"));
+    }
+  }
+
   async function submitBroadcastForm(event) {
     event.preventDefault();
     if (!isAdmin()) return;
@@ -6223,6 +6559,7 @@
     var title = el("broadcastTitle").value.trim();
     var body = el("broadcastBody").value.trim();
     var isPopup = Boolean(el("broadcastIsPopup") && el("broadcastIsPopup").checked);
+    var attachmentIds = (state.broadcastDraftAttachments || []).map(function (a) { return a.id; });
     if (!title || !body) {
       showFormError("broadcastFormError", "عنوان الإشعار ونص الرسالة مطلوبان.");
       return;
@@ -6240,13 +6577,17 @@
         body: body,
         isPopup: isPopup,
         departmentIds: sel.departmentIds,
-        userIds: sel.userIds
+        userIds: sel.userIds,
+        attachmentIds: attachmentIds
       });
       el("broadcastTitle").value = "";
       el("broadcastBody").value = "";
       if (el("broadcastIsPopup")) el("broadcastIsPopup").checked = false;
       state.broadcastDeptModes = {};
       state.broadcastSelectedUserIds.clear();
+      state.broadcastDraftAttachments = [];
+      renderBroadcastDraftAttachments();
+      setBroadcastEditorTab("write");
       renderBroadcastTargetPicker();
       if (created.recipientCount > 0) {
         toast(_t("broadcast_sent_toast", { count: created.recipientCount }));
@@ -6360,6 +6701,123 @@
       });
     }
 
+    var mdEditor = el("broadcastMdEditor");
+    if (mdEditor) {
+      mdEditor.addEventListener("click", function (event) {
+        var tabBtn = event.target.closest("[data-md-tab]");
+        if (tabBtn) {
+          setBroadcastEditorTab(tabBtn.dataset.mdTab);
+          return;
+        }
+        var toolBtn = event.target.closest("[data-md-action]");
+        if (toolBtn) {
+          setBroadcastEditorTab("write");
+          applyBroadcastMdAction(toolBtn.dataset.mdAction);
+        }
+      });
+      mdEditor.addEventListener("dragover", function (event) {
+        if (event.dataTransfer && event.dataTransfer.types && Array.prototype.indexOf.call(event.dataTransfer.types, "Files") !== -1) {
+          event.preventDefault();
+          mdEditor.classList.add("is-dragover");
+        }
+      });
+      mdEditor.addEventListener("dragleave", function () {
+        mdEditor.classList.remove("is-dragover");
+      });
+      mdEditor.addEventListener("drop", function (event) {
+        mdEditor.classList.remove("is-dragover");
+        if (event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files.length) {
+          var dropped = Array.prototype.slice.call(event.dataTransfer.files);
+          var hasImg = dropped.some(function (f) { return /^image\/(png|jpeg|webp|gif)$/i.test(f.type || ""); });
+          if (hasImg) {
+            event.preventDefault();
+            uploadBroadcastImages(dropped, true);
+          }
+        }
+      });
+    }
+
+    if (el("broadcastBody")) {
+      el("broadcastBody").addEventListener("paste", function (event) {
+        var items = event.clipboardData && event.clipboardData.items ? Array.prototype.slice.call(event.clipboardData.items) : [];
+        var imgFiles = items
+          .filter(function (it) { return it.kind === "file" && /^image\/(png|jpeg|webp|gif)$/i.test(it.type || ""); })
+          .map(function (it) { return it.getAsFile(); })
+          .filter(Boolean);
+        if (imgFiles.length) {
+          event.preventDefault();
+          uploadBroadcastImages(imgFiles, true);
+        }
+      });
+    }
+
+    if (el("broadcastUploadMdBtn") && el("broadcastMdFileInput")) {
+      el("broadcastUploadMdBtn").addEventListener("click", function () {
+        el("broadcastMdFileInput").value = "";
+        el("broadcastMdFileInput").click();
+      });
+      el("broadcastMdFileInput").addEventListener("change", function (event) {
+        var file = event.target.files && event.target.files[0];
+        if (!file) return;
+        var reader = new FileReader();
+        reader.onload = function () {
+          setBroadcastEditorTab("write");
+          var content = String(reader.result || "");
+          if (el("broadcastBody")) {
+            el("broadcastBody").value = content;
+          }
+          toast(_t("md_file_loaded", { name: file.name }));
+        };
+        reader.readAsText(file, "UTF-8");
+      });
+    }
+
+    if (el("broadcastUploadImageBtn") && el("broadcastImageInput")) {
+      el("broadcastUploadImageBtn").addEventListener("click", function () {
+        el("broadcastImageInput").value = "";
+        el("broadcastImageInput").click();
+      });
+      el("broadcastImageInput").addEventListener("change", function (event) {
+        uploadBroadcastImages(event.target.files, false);
+      });
+    }
+
+    var draftContainer = el("broadcastDraftAttachments");
+    if (draftContainer) {
+      draftContainer.addEventListener("click", async function (event) {
+        var btn = event.target.closest("[data-draft-img-action]");
+        if (!btn) return;
+        var id = btn.dataset.id;
+        var att = (state.broadcastDraftAttachments || []).find(function (a) { return a.id === id; });
+        if (!att) return;
+        if (btn.dataset.draftImgAction === "insert") {
+          setBroadcastEditorTab("write");
+          var alt = String(att.name || "image").replace(/[\[\]]/g, "");
+          insertTextAtCursor(el("broadcastBody"), "\n![" + alt + "](" + att.url + ")\n");
+        } else if (btn.dataset.draftImgAction === "remove") {
+          try {
+            await api.del("/notifications/broadcast-images/" + encodeURIComponent(id));
+          } catch (_) {
+            /* ignore */
+          }
+          state.broadcastDraftAttachments = (state.broadcastDraftAttachments || []).filter(function (a) { return a.id !== id; });
+          if (el("broadcastBody") && att.url) {
+            var escapedUrl = att.url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            el("broadcastBody").value = el("broadcastBody").value.replace(new RegExp("\\n?!\\[[^\\]]*\\]\\(" + escapedUrl + "\\)\\n?", "g"), "\n").trim();
+          }
+          renderBroadcastDraftAttachments();
+        }
+      });
+    }
+
+    document.addEventListener("click", function (event) {
+      var img = event.target.closest("[data-md-preview-img]");
+      if (!img) return;
+      var src = img.getAttribute("src");
+      if (!src) return;
+      openPreviewModal(img.dataset.mdImgName || img.getAttribute("alt") || "صورة", src, true);
+    });
+
     var refreshBtn = el("broadcastHistoryRefreshBtn");
     if (refreshBtn) {
       refreshBtn.addEventListener("click", function () {
@@ -6412,6 +6870,7 @@
             type: "broadcast",
             title: item.title,
             body: item.body,
+            attachments: item.attachments || [],
             senderName: item.sentByName || null,
             audience: item.audience,
             createdAt: item.createdAt

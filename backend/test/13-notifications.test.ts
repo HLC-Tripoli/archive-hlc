@@ -293,3 +293,86 @@ test('Broadcast department/user targeting and popup announcement dismiss flow', 
   assert.equal(netAfterBody.unreadCount, 0);
   assert.equal(netAfterBody.items.length, 1);
 });
+
+test('Broadcast Markdown body and image attachments: upload, access control, inline link, and cleanup on delete', async () => {
+  const outsiderId = await createTestUser(context.pool, { username: 'outsider_emp', role: 'employee' });
+  assert.ok(outsiderId);
+  const outsiderClient = await loginClient(context.app, 'outsider_emp');
+
+  // Minimal valid 1x1 PNG buffer
+  const pngBuffer = Buffer.from(
+    '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082',
+    'hex',
+  );
+  const boundary = '----hlc-md-test-boundary';
+  const buildMultipart = (name: string, mime: string, buf: Buffer) =>
+    Buffer.concat([
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: ${mime}\r\n\r\n`,
+      ),
+      buf,
+      Buffer.from(`\r\n--${boundary}--\r\n`),
+    ]);
+
+  // Employee cannot upload broadcast images
+  const empUpload = await apiRequest(context.app, employeeClient, 'POST', '/notifications/broadcast-images', {
+    headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
+    payload: buildMultipart('test.png', 'image/png', pngBuffer),
+  });
+  assert.equal(empUpload.statusCode, 403);
+
+  // Admin uploads a valid PNG
+  const uploadRes = await apiRequest(context.app, adminClient, 'POST', '/notifications/broadcast-images', {
+    headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
+    payload: buildMultipart('announcement.png', 'image/png', pngBuffer),
+  });
+  assert.equal(uploadRes.statusCode, 201, uploadRes.body);
+  const uploaded = uploadRes.json() as { id: string; url: string; mimeType: string };
+  assert.equal(uploaded.mimeType, 'image/png');
+  assert.equal(uploaded.url, `/api/v1/notifications/broadcast-images/${uploaded.id}`);
+  assert.equal(context.storage.objects.size, 1);
+
+  // Non-admin cannot view draft image before broadcast is sent
+  const imgPath = `/notifications/broadcast-images/${uploaded.id}`;
+  const empDraftView = await apiRequest(context.app, employeeClient, 'GET', imgPath);
+  assert.equal(empDraftView.statusCode, 404);
+
+  // Send Markdown broadcast targeting only employeeClient with inline image reference
+  const empRow = await context.pool.query<{ id: string }>("SELECT id FROM users WHERE username = 'employee'");
+  const empId = empRow.rows[0]!.id;
+  const mdBody = `# تحديث جديد\n\n- نقطة مهمة\n\n![توضيح](${uploaded.url})`;
+  const sendRes = await apiRequest(context.app, adminClient, 'POST', '/notifications/broadcasts', {
+    payload: {
+      audience: 'users',
+      title: 'إعلان مصور',
+      body: mdBody,
+      isPopup: true,
+      userIds: [empId],
+      attachmentIds: [uploaded.id],
+    },
+  });
+  assert.equal(sendRes.statusCode, 201, sendRes.body);
+  const sent = sendRes.json() as { id: string; attachments: Array<{ id: string; url: string }> };
+  assert.equal(sent.attachments.length, 1);
+  assert.equal(sent.attachments[0]!.id, uploaded.id);
+
+  // Recipient gets attachment in notification list and can fetch the image
+  const empNotifs = await apiRequest(context.app, employeeClient, 'GET', '/notifications');
+  const empItems = (empNotifs.json() as { items: Array<{ attachments: Array<{ id: string }>; metadata: { hasImages: boolean } }> }).items;
+  assert.equal(empItems[0]!.attachments.length, 1);
+  assert.equal(empItems[0]!.metadata.hasImages, true);
+
+  const empImgRes = await apiRequest(context.app, employeeClient, 'GET', imgPath);
+  assert.equal(empImgRes.statusCode, 200);
+  assert.equal(empImgRes.headers['content-type'], 'image/png');
+  assert.equal(empImgRes.headers['x-content-type-options'], 'nosniff');
+
+  // Non-recipient outsider still gets 404
+  const outsiderImgRes = await apiRequest(context.app, outsiderClient, 'GET', imgPath);
+  assert.equal(outsiderImgRes.statusCode, 404);
+
+  // Deleting broadcast removes both DB row and stored image file
+  const delRes = await apiRequest(context.app, adminClient, 'DELETE', `/notifications/broadcasts/${sent.id}`);
+  assert.equal(delRes.statusCode, 200);
+  assert.equal(context.storage.objects.size, 0);
+});

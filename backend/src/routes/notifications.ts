@@ -1,5 +1,9 @@
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
+import sharp from 'sharp';
+import type { AppConfig } from '../config.js';
 import { ApiError } from '../lib/errors.js';
 import { isUuid } from '../lib/validation.js';
 import type { AuthGuards } from '../plugins/auth.js';
@@ -7,10 +11,13 @@ import { writeAudit } from '../services/audit.js';
 import {
   clearAllNotifications,
   createBroadcast,
+  createBroadcastAttachmentDraft,
   deleteBroadcast,
   deleteBroadcastsBatch,
+  deleteDraftBroadcastAttachment,
   deleteNotification,
   dismissPopupNotification,
+  getBroadcastAttachmentForUser,
   getUnreadCount,
   listBroadcastTargets,
   listBroadcasts,
@@ -19,17 +26,58 @@ import {
   markNotificationRead,
   type BroadcastAudience,
 } from '../services/notifications.js';
+import type { StorageProvider } from '../services/storage/types.js';
 
 export interface NotificationRoutesDeps {
   pool: Pool;
   guards: AuthGuards;
+  storage: StorageProvider;
+  config: AppConfig;
+}
+
+const ALLOWED_BROADCAST_IMAGE_MIMES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+]);
+
+function resolveImageExtension(mime: string, filename: string): string {
+  const ext = path.extname(filename).toLowerCase().replace('.', '');
+  if (['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext)) {
+    return ext === 'jpeg' ? 'jpg' : ext;
+  }
+  if (mime === 'image/png') return 'png';
+  if (mime === 'image/webp') return 'webp';
+  if (mime === 'image/gif') return 'gif';
+  return 'jpg';
+}
+
+async function readLimitedImageBuffer(
+  stream: NodeJS.ReadableStream,
+  maxBytes: number,
+): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  for await (const chunk of stream) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    totalBytes += buf.length;
+    if (totalBytes > maxBytes) {
+      if (typeof (stream as { resume?: () => void }).resume === 'function') {
+        (stream as { resume: () => void }).resume();
+      }
+      throw ApiError.badRequest('file_too_large', 'حجم الصورة يتجاوز الحد الأقصى المسموح.');
+    }
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks, totalBytes);
 }
 
 export function registerNotificationRoutes(
   app: FastifyInstance,
   deps: NotificationRoutesDeps,
 ): void {
-  const { pool, guards } = deps;
+  const { pool, guards, storage, config } = deps;
 
   // استرجاع إشعارات المستخدم الحالي مع إجمالي غير المقروء
   app.get(
@@ -163,6 +211,92 @@ export function registerNotificationRoutes(
     },
   );
 
+  app.post(
+    '/notifications/broadcast-images',
+    { preHandler: guards.requireAdmin },
+    async (request, reply) => {
+      const part = await request.file();
+      if (!part) {
+        throw ApiError.badRequest('missing_file', 'يرجى اختيار صورة لرفعها.');
+      }
+      const mime = (part.mimetype || '').toLowerCase();
+      if (!ALLOWED_BROADCAST_IMAGE_MIMES.has(mime)) {
+        part.file.resume();
+        throw ApiError.badRequest('invalid_file_type', 'يُسمح فقط برفع الصور (PNG, JPG, WebP, GIF).');
+      }
+      const maxBytes = Math.min(config.uploadMaxMb, 20) * 1024 * 1024;
+      const buffer = await readLimitedImageBuffer(part.file, maxBytes);
+      if (buffer.length === 0) {
+        throw ApiError.badRequest('empty_file', 'ملف الصورة فارغ.');
+      }
+      try {
+        const meta = await sharp(buffer, { limitInputPixels: 268402689, failOn: 'error' }).metadata();
+        if (!meta.format || !['jpeg', 'png', 'webp', 'gif'].includes(meta.format)) {
+          throw ApiError.badRequest('invalid_file_type', 'نوع الصورة غير مدعوم أو تالف.');
+        }
+      } catch (err) {
+        if (err instanceof ApiError) throw err;
+        throw ApiError.badRequest('invalid_file_type', 'ملف الصورة غير صالح أو تالف.');
+      }
+      const id = randomUUID();
+      const originalName = (part.filename || `image.${resolveImageExtension(mime, '')}`).slice(0, 200);
+      const ext = resolveImageExtension(mime, originalName);
+      const storageKey = `broadcasts/${id}.${ext}`;
+      await storage.putObject(storageKey, buffer, { contentType: mime });
+      const record = await createBroadcastAttachmentDraft(pool, {
+        id,
+        originalName,
+        mimeType: mime,
+        sizeBytes: buffer.length,
+        storageKey,
+        uploadedBy: request.authUser!.id,
+      });
+      reply.code(201);
+      return record;
+    },
+  );
+
+  app.get(
+    '/notifications/broadcast-images/:id',
+    { preHandler: guards.requireAuth },
+    async (request, reply) => {
+      const user = request.authUser!;
+      const { id } = request.params as { id: string };
+      if (!isUuid(id)) {
+        throw ApiError.badRequest('invalid_id', 'معرّف الصورة غير صالح.');
+      }
+      const record = await getBroadcastAttachmentForUser(pool, id, user.id, user.role === 'admin');
+      if (!record) {
+        throw ApiError.notFound('الصورة غير موجودة.');
+      }
+      const obj = await storage.getObject(record.storageKey);
+      reply.header('Content-Type', record.mimeType);
+      reply.header('Content-Disposition', 'inline');
+      reply.header('X-Content-Type-Options', 'nosniff');
+      reply.header('Cache-Control', 'private, max-age=86400');
+      return reply.send(obj.body);
+    },
+  );
+
+  app.delete(
+    '/notifications/broadcast-images/:id',
+    { preHandler: guards.requireAdmin },
+    async (request) => {
+      const { id } = request.params as { id: string };
+      if (!isUuid(id)) {
+        throw ApiError.badRequest('invalid_id', 'معرّف الصورة غير صالح.');
+      }
+      const result = await deleteDraftBroadcastAttachment(pool, id);
+      if (!result.deleted) {
+        throw ApiError.notFound('الصورة غير موجودة أو مرتبطة بإشعار مرسل.');
+      }
+      if (result.storageKey) {
+        await storage.deleteObject(result.storageKey).catch(() => {});
+      }
+      return { success: true };
+    },
+  );
+
   app.get(
     '/notifications/broadcasts',
     {
@@ -200,7 +334,7 @@ export function registerNotificationRoutes(
           required: ['title', 'body', 'audience'],
           properties: {
             title: { type: 'string', minLength: 1, maxLength: 255 },
-            body: { type: 'string', minLength: 1, maxLength: 4000 },
+            body: { type: 'string', minLength: 1, maxLength: 20000 },
             audience: {
               type: 'string',
               enum: ['all', 'employees', 'admins', 'departments', 'users'],
@@ -216,6 +350,11 @@ export function registerNotificationRoutes(
               maxItems: 500,
               items: { type: 'string', format: 'uuid' },
             },
+            attachmentIds: {
+              type: 'array',
+              maxItems: 50,
+              items: { type: 'string', format: 'uuid' },
+            },
           },
         },
       },
@@ -229,6 +368,7 @@ export function registerNotificationRoutes(
         isPopup?: boolean;
         departmentIds?: string[];
         userIds?: string[];
+        attachmentIds?: string[];
       };
       const title = body.title.trim();
       const messageBody = body.body.trim();
@@ -237,6 +377,7 @@ export function registerNotificationRoutes(
       }
       const departmentIds = Array.from(new Set(body.departmentIds ?? []));
       const userIds = Array.from(new Set(body.userIds ?? []));
+      const attachmentIds = Array.from(new Set(body.attachmentIds ?? []));
       if (
         (body.audience === 'departments' || body.audience === 'users') &&
         departmentIds.length === 0 &&
@@ -255,6 +396,7 @@ export function registerNotificationRoutes(
         isPopup: Boolean(body.isPopup),
         departmentIds,
         userIds,
+        attachmentIds,
         actorUserId: user.id,
       });
 
@@ -311,6 +453,9 @@ export function registerNotificationRoutes(
       const { ids } = request.body as { ids: string[] };
       const uniqueIds = Array.from(new Set(ids));
       const result = await deleteBroadcastsBatch(pool, uniqueIds);
+      for (const key of result.storageKeys) {
+        await storage.deleteObject(key).catch(() => {});
+      }
 
       if (result.deletedCount > 0) {
         await writeAudit(
@@ -349,6 +494,9 @@ export function registerNotificationRoutes(
       const result = await deleteBroadcast(pool, id);
       if (!result.deleted) {
         throw ApiError.notFound('الإشعار غير موجود');
+      }
+      for (const key of result.storageKeys) {
+        await storage.deleteObject(key).catch(() => {});
       }
 
       await writeAudit(
