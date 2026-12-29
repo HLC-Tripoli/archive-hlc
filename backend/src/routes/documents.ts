@@ -96,7 +96,7 @@ const LIST_QUERY_SCHEMA = {
   properties: {
     q: { type: 'string', maxLength: 200 },
     type: { type: 'string', enum: DOCUMENT_TYPES as unknown as string[] },
-    types: { type: 'string', maxLength: 100 },
+    types: { type: 'string', maxLength: 500 },
     // مرشِّح متقاعد: يُقبل للتوافق ولا يؤثر في النتائج.
     status: { type: 'string', enum: DOCUMENT_STATUSES as unknown as string[] },
     departmentId: { type: 'string', maxLength: 64 },
