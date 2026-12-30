@@ -622,6 +622,62 @@
   }
 
   var EMAIL_REFERENCE_VALUE = "البريد الإلكتروني";
+  var NO_REFERENCE_VALUE = "لا يوجد إشاري";
+  var NO_SEQUENCE_VALUE = "لا يوجد رقم تسلسلي";
+
+  function isSpecialReferenceChecked() {
+    var emailCb = el("referenceIsEmail");
+    var noneCb = el("referenceNone");
+    return Boolean((emailCb && emailCb.checked) || (noneCb && noneCb.checked));
+  }
+
+  function applyReferenceSpecialState(mode, options) {
+    var refInput = el("reference");
+    var emailCb = el("referenceIsEmail");
+    var noneCb = el("referenceNone");
+    var activeMode = mode === "email" || mode === "none" ? mode : "";
+    if (emailCb) emailCb.checked = activeMode === "email";
+    if (noneCb) noneCb.checked = activeMode === "none";
+    if (!refInput) return;
+    if (activeMode === "email" || activeMode === "none") {
+      refInput.value = activeMode === "email" ? EMAIL_REFERENCE_VALUE : NO_REFERENCE_VALUE;
+      refInput.readOnly = true;
+      refInput.classList.add("is-email-locked");
+      hideReferenceSuggestions();
+      hideReferenceWarning();
+    } else {
+      refInput.readOnly = false;
+      refInput.classList.remove("is-email-locked");
+      var cur = refInput.value.trim();
+      if (options && options.clearIfSpecial && (cur === EMAIL_REFERENCE_VALUE || cur === NO_REFERENCE_VALUE)) {
+        refInput.value = "";
+      }
+      if (options && options.focus) {
+        refInput.focus();
+      }
+    }
+  }
+
+  function applySequenceNoneState(isNone, options) {
+    var seqInput = el("sequenceNumber");
+    var cb = el("sequenceNone");
+    if (cb) cb.checked = Boolean(isNone);
+    if (!seqInput) return;
+    if (isNone) {
+      seqInput.value = NO_SEQUENCE_VALUE;
+      seqInput.readOnly = true;
+      seqInput.classList.add("is-email-locked");
+    } else {
+      seqInput.readOnly = false;
+      seqInput.classList.remove("is-email-locked");
+      if (options && options.clearIfNone && seqInput.value.trim() === NO_SEQUENCE_VALUE) {
+        seqInput.value = "";
+      }
+      if (options && options.focus) {
+        seqInput.focus();
+      }
+    }
+  }
 
   function getSelectedDocumentYear() {
     var dateInput = el("date");
@@ -634,32 +690,15 @@
   }
 
   function applyReferenceEmailState(isEmail, options) {
-    var refInput = el("reference");
-    var cb = el("referenceIsEmail");
-    if (cb) cb.checked = Boolean(isEmail);
-    if (!refInput) return;
-    if (isEmail) {
-      refInput.value = EMAIL_REFERENCE_VALUE;
-      refInput.readOnly = true;
-      refInput.classList.add("is-email-locked");
-      hideReferenceSuggestions();
-      hideReferenceWarning();
-    } else {
-      refInput.readOnly = false;
-      refInput.classList.remove("is-email-locked");
-      if (options && options.clearIfEmail && refInput.value.trim() === EMAIL_REFERENCE_VALUE) {
-        refInput.value = "";
-      }
-      if (options && options.focus) {
-        refInput.focus();
-      }
-    }
+    applyReferenceSpecialState(isEmail ? "email" : "", {
+      clearIfSpecial: Boolean(options && options.clearIfEmail),
+      focus: Boolean(options && options.focus)
+    });
   }
 
   var referenceHintSeq = 0;
   async function lookupReferenceHints(rawValue) {
-    var cb = el("referenceIsEmail");
-    if (cb && cb.checked) {
+    if (isSpecialReferenceChecked()) {
       hideReferenceSuggestions();
       hideReferenceWarning();
       return;
@@ -2215,9 +2254,17 @@
 
     updateDocumentFormLabels(state.documentType, Boolean(doc));
     var existingRef = doc ? (doc.reference || "") : "";
+    var trimmedRef = existingRef.trim();
     el("reference").value = existingRef;
-    applyReferenceEmailState(existingRef.trim() === EMAIL_REFERENCE_VALUE);
-    el("sequenceNumber").value = doc && doc.sequenceNumber ? doc.sequenceNumber : "";
+    var refMode = trimmedRef === EMAIL_REFERENCE_VALUE
+      ? "email"
+      : trimmedRef === NO_REFERENCE_VALUE
+        ? "none"
+        : "";
+    applyReferenceSpecialState(refMode);
+    var existingSeq = doc && doc.sequenceNumber ? doc.sequenceNumber : "";
+    el("sequenceNumber").value = existingSeq;
+    applySequenceNoneState(existingSeq.trim() === NO_SEQUENCE_VALUE);
     el("title").value = doc ? (doc.title || "") : "";
     el("date").value = doc ? (doc.date || "") : todayString();
     el("sender").value = doc ? (doc.sender || "") : "";
@@ -2356,6 +2403,11 @@
     }
     var dlBtn = el("previewDownloadBtn");
     if (dlBtn) dlBtn.style.display = "none";
+    var printBtn = el("previewPrintBtn");
+    if (printBtn) printBtn.style.display = "none";
+    document.body.classList.remove("is-printing-preview-image");
+    currentPreviewIsImage = false;
+    currentPreviewUrl = null;
     if (currentPreviewObjectUrl) {
       try {
         URL.revokeObjectURL(currentPreviewObjectUrl);
@@ -2364,10 +2416,46 @@
     }
   }
 
+  var currentPreviewIsImage = false;
+  var currentPreviewUrl = null;
+
+  function printCurrentPreview() {
+    if (!currentPreviewUrl) return;
+    if (currentPreviewIsImage) {
+      var cleanup = function () {
+        document.body.classList.remove("is-printing-preview-image");
+        window.removeEventListener("afterprint", cleanup);
+      };
+      document.body.classList.add("is-printing-preview-image");
+      window.addEventListener("afterprint", cleanup);
+      try {
+        window.print();
+      } catch (_) {
+        cleanup();
+        toast(_t("preview_print_failed"), "error");
+      }
+      return;
+    }
+    var iframe = document.querySelector("#previewModalBody .preview-frame");
+    try {
+      if (iframe && iframe.contentWindow) {
+        iframe.contentWindow.focus();
+        iframe.contentWindow.print();
+        return;
+      }
+    } catch (_) {}
+    var win = window.open(currentPreviewUrl, "_blank", "noopener");
+    if (!win) {
+      toast(_t("preview_print_failed"), "error");
+    }
+  }
+
   function openPreviewModal(title, url, isImage) {
     el("previewModalTitle").textContent = title ? ("معاينة: " + title) : "معاينة المرفق";
     var body = el("previewModalBody");
     body.innerHTML = "";
+    currentPreviewIsImage = Boolean(isImage);
+    currentPreviewUrl = url || null;
 
     var modalBox = document.querySelector("#previewModal .preview-modal-box");
     if (modalBox) modalBox.classList.remove("is-maximized");
@@ -2376,10 +2464,14 @@
 
     var zoomBtn = el("previewZoomToggleBtn");
     var dlBtn = el("previewDownloadBtn");
+    var printBtn = el("previewPrintBtn");
     if (dlBtn) {
       dlBtn.href = url;
       dlBtn.download = title || "attachment";
       dlBtn.style.display = "inline-flex";
+    }
+    if (printBtn) {
+      printBtn.style.display = url ? "inline-flex" : "none";
     }
 
     if (isImage) {
@@ -7426,12 +7518,25 @@
     }
     if (el("referenceIsEmail")) {
       el("referenceIsEmail").addEventListener("change", function () {
-        applyReferenceEmailState(el("referenceIsEmail").checked, { clearIfEmail: true, focus: !el("referenceIsEmail").checked });
+        var checked = el("referenceIsEmail").checked;
+        applyReferenceSpecialState(checked ? "email" : "", { clearIfSpecial: true, focus: !checked });
+      });
+    }
+    if (el("referenceNone")) {
+      el("referenceNone").addEventListener("change", function () {
+        var checked = el("referenceNone").checked;
+        applyReferenceSpecialState(checked ? "none" : "", { clearIfSpecial: true, focus: !checked });
+      });
+    }
+    if (el("sequenceNone")) {
+      el("sequenceNone").addEventListener("change", function () {
+        var checked = el("sequenceNone").checked;
+        applySequenceNoneState(checked, { clearIfNone: true, focus: !checked });
       });
     }
     if (el("date")) {
       el("date").addEventListener("change", function () {
-        if (el("reference") && el("reference").value.trim() && !(el("referenceIsEmail") && el("referenceIsEmail").checked)) {
+        if (el("reference") && el("reference").value.trim() && !isSpecialReferenceChecked()) {
           lookupReferenceHints(el("reference").value);
         }
       });
@@ -7531,6 +7636,8 @@
     if (closePrevX) closePrevX.addEventListener("click", closePreviewModal);
     var closePrevBtn = el("closePreviewModalBtn");
     if (closePrevBtn) closePrevBtn.addEventListener("click", closePreviewModal);
+    var printPrevBtn = el("previewPrintBtn");
+    if (printPrevBtn) printPrevBtn.addEventListener("click", printCurrentPreview);
     var maxBtn = el("previewMaximizeBtn");
     if (maxBtn) {
       maxBtn.addEventListener("click", function () {

@@ -198,6 +198,10 @@
       doc_seq_label_required: "رقم التسلسل *",
       ref_is_email_label: "البريد الإلكتروني",
       ref_is_email_value: "البريد الإلكتروني",
+      ref_none_label: "لا يوجد إشاري",
+      ref_none_value: "لا يوجد إشاري",
+      seq_none_label: "لا يوجد رقم تسلسلي",
+      seq_none_value: "لا يوجد رقم تسلسلي",
       missing_seq_error: "رقم التسلسل مطلوب للمراسلات الواردة والصادرة.",
       doc_seq_placeholder: "مثال: 142",
       doc_from_label: "من",
@@ -306,6 +310,8 @@
       // Preview modal
       preview_title: "معاينة المرفق",
       preview_failed: "تعذر عرض هذا الملف مباشرة.",
+      preview_print: "طباعة",
+      preview_print_failed: "تعذر فتح نافذة الطباعة. يرجى تحميل الملف وطباعته.",
 
       // Departments page
       departments_title: "الإدارات والأقسام",
@@ -999,6 +1005,10 @@
       doc_seq_label_required: "Sequence Number *",
       ref_is_email_label: "Email",
       ref_is_email_value: "البريد الإلكتروني",
+      ref_none_label: "No Reference",
+      ref_none_value: "لا يوجد إشاري",
+      seq_none_label: "No Sequence Number",
+      seq_none_value: "لا يوجد رقم تسلسلي",
       missing_seq_error: "Sequence number is required for incoming and outgoing records.",
       doc_seq_placeholder: "e.g. 142",
       doc_from_label: "From",
@@ -1107,6 +1117,8 @@
       // Preview modal
       preview_title: "Attachment Preview",
       preview_failed: "Unable to preview this file directly.",
+      preview_print: "Print",
+      preview_print_failed: "Unable to open print dialog. Please download and print the file.",
 
       // Departments page
       departments_title: "Departments & Sections",

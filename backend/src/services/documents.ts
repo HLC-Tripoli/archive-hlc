@@ -1138,6 +1138,8 @@ export async function findExactDuplicateDocument(
  * إرجاع اقتراحات للرقم الإشاري أثناء الكتابة مع إبراز التطابقات المطبّعة المتشابهة
  * ضمن نفس السنة فقط (إعادة تعيين سنوية تلقائية للاقتراحات والتحذيرات).
  */
+const NON_HINT_SPECIAL_REFERENCES = new Set(['البريد الإلكتروني', 'لا يوجد إشاري']);
+
 export async function findReferenceHints(
   db: Queryable,
   query: string,
@@ -1146,7 +1148,9 @@ export async function findReferenceHints(
   year?: number,
 ): Promise<{ hints: ReferenceHint[]; exactNormalizedMatch: ReferenceHint | null }> {
   const trimmed = query.trim();
-  if (!trimmed) return { hints: [], exactNormalizedMatch: null };
+  if (!trimmed || NON_HINT_SPECIAL_REFERENCES.has(trimmed)) {
+    return { hints: [], exactNormalizedMatch: null };
+  }
 
   const targetYear =
     typeof year === 'number' && Number.isInteger(year) && year >= 1900 && year <= 2200

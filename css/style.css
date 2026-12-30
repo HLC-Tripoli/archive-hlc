@@ -4236,7 +4236,17 @@ input.input-locked {
   overflow-y: auto;
 }
 
-/* خيار البريد الإلكتروني أسفل الرقم الإشاري */
+/* خيار البريد الإلكتروني ولا يوجد إشاري / لا يوجد رقم تسلسلي */
+.ref-checkbox-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 20px;
+  margin: 8px 0 2px;
+}
+#documentForm .ref-checkbox-row label.ref-email-checkbox {
+  margin: 0;
+}
 #documentForm label.ref-email-checkbox {
   display: inline-flex;
   align-items: center;
@@ -4259,10 +4269,57 @@ input.input-locked {
   accent-color: var(--primary, #c8102e);
   cursor: pointer;
 }
-#reference.is-email-locked {
+#reference.is-email-locked,
+#sequenceNumber.is-email-locked {
   background: var(--surface-alt);
   color: var(--muted);
   cursor: not-allowed;
+}
+
+/* طباعة معاينة الصور مباشرة بدون واجهة المنظومة */
+@media print {
+  body.is-printing-preview-image > *:not(#previewModal) {
+    display: none !important;
+  }
+  body.is-printing-preview-image #previewModal {
+    display: block !important;
+    position: static !important;
+    background: transparent !important;
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+  body.is-printing-preview-image #previewModal .preview-modal-box {
+    box-shadow: none !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
+    width: 100% !important;
+    height: auto !important;
+    background: transparent !important;
+  }
+  body.is-printing-preview-image #previewModal .modal-header,
+  body.is-printing-preview-image #previewModal .preview-modal-actions {
+    display: none !important;
+  }
+  body.is-printing-preview-image #previewModal .preview-modal-body {
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-height: none !important;
+    display: flex !important;
+    justify-content: center !important;
+    align-items: center !important;
+  }
+  body.is-printing-preview-image #previewModal .preview-img {
+    max-width: 100% !important;
+    max-height: 95vh !important;
+    width: auto !important;
+    height: auto !important;
+    object-fit: contain !important;
+    transform: none !important;
+  }
 }
 
 /* اختيار الإدارات والمستخدمين المستهدفين في الإشعارات الجماعية */
