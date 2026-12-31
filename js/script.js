@@ -8407,6 +8407,10 @@
     hideModal("scanModal");
   }
 
+  function isDesktopApp() {
+    return Boolean(window.HLCDesktop && window.HLCDesktop.isDesktop);
+  }
+
   async function checkScanBridge() {
     var statusEl = el("scanBridgeStatus");
     var setupBox = el("scanBridgeSetupBox");
@@ -8421,23 +8425,29 @@
     if (setupBox) setupBox.hidden = true;
     if (controlsBox) controlsBox.hidden = true;
     try {
-      var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-      var timer = controller ? setTimeout(function () { controller.abort(); }, 3500) : null;
-      var res = await fetch(SCAN_BRIDGE_URL + "/scanners", {
-        method: "GET",
-        signal: controller ? controller.signal : undefined
-      });
-      if (timer) clearTimeout(timer);
-      if (!res.ok) throw new Error("bridge_error");
-      var data = await res.json();
-      var scanners = Array.isArray(data && data.scanners) ? data.scanners : [];
+      var scanners = [];
+      if (isDesktopApp()) {
+        var deskRes = await window.HLCDesktop.listScanners();
+        scanners = Array.isArray(deskRes && deskRes.scanners) ? deskRes.scanners : [];
+      } else {
+        var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+        var timer = controller ? setTimeout(function () { controller.abort(); }, 3500) : null;
+        var res = await fetch(SCAN_BRIDGE_URL + "/scanners", {
+          method: "GET",
+          signal: controller ? controller.signal : undefined
+        });
+        if (timer) clearTimeout(timer);
+        if (!res.ok) throw new Error("bridge_error");
+        var data = await res.json();
+        scanners = Array.isArray(data && data.scanners) ? data.scanners : [];
+      }
       if (!scanners.length) {
         if (statusEl) {
           statusEl.hidden = false;
           statusEl.className = "alert alert-warning";
           statusEl.textContent = _t("scan_no_scanners");
         }
-        if (setupBox) setupBox.hidden = false;
+        if (setupBox) setupBox.hidden = isDesktopApp();
         if (controlsBox) controlsBox.hidden = true;
         return;
       }
@@ -8456,13 +8466,15 @@
       if (setupBox) setupBox.hidden = true;
       if (controlsBox) controlsBox.hidden = false;
       if (captureBtn) captureBtn.disabled = false;
-    } catch (_) {
+    } catch (err) {
       if (statusEl) {
         statusEl.hidden = false;
         statusEl.className = "alert alert-warning";
-        statusEl.textContent = _t("scan_no_bridge");
+        statusEl.textContent = isDesktopApp()
+          ? (_t("scan_no_scanners") + (err && err.message ? " — " + err.message : ""))
+          : _t("scan_no_bridge");
       }
-      if (setupBox) setupBox.hidden = false;
+      if (setupBox) setupBox.hidden = isDesktopApp();
       if (controlsBox) controlsBox.hidden = true;
     }
   }
@@ -8476,16 +8488,31 @@
     if (!deviceId) return;
     if (btn) setBusy(btn, true, _t("scan_capturing"));
     try {
-      var res = await fetch(SCAN_BRIDGE_URL + "/scan", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ deviceId: deviceId, dpi: dpi, color: colorMode, feeder: feeder })
-      });
-      var data = await res.json();
-      if (!res.ok) {
-        throw new Error((data && data.message) || "فشل المسح الضوئي.");
+      var pages = [];
+      if (isDesktopApp()) {
+        var deskData = await window.HLCDesktop.scanPages({
+          deviceId: deviceId,
+          dpi: dpi,
+          colorMode: colorMode,
+          feeder: feeder
+        });
+        var rawPages = Array.isArray(deskData && deskData.pages) ? deskData.pages : [];
+        rawPages.forEach(function (p) {
+          var b64 = typeof p === "string" ? p : (p && p.base64 ? p.base64 : "");
+          if (b64) pages.push(b64);
+        });
+      } else {
+        var res = await fetch(SCAN_BRIDGE_URL + "/scan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ deviceId: deviceId, dpi: dpi, color: colorMode, feeder: feeder })
+        });
+        var data = await res.json();
+        if (!res.ok) {
+          throw new Error((data && data.message) || "فشل المسح الضوئي.");
+        }
+        pages = Array.isArray(data && data.pages) ? data.pages : [];
       }
-      var pages = Array.isArray(data && data.pages) ? data.pages : [];
       pages.forEach(function (b64) {
         if (typeof b64 === "string" && b64.length > 0) {
           state.scannedPages.push({ base64: b64, dataUrl: "data:image/jpeg;base64," + b64 });
@@ -8496,7 +8523,7 @@
         toast("تم مسح " + pages.length + " صفحة بنجاح.");
       }
     } catch (err) {
-      toast((err && err.message) || "تعذّر المسح الضوئي. تأكد من تشغيل الجسر ومن جاهزية الماسح.", "error");
+      toast((err && err.message) || "تعذّر المسح الضوئي. تأكد من جاهزية الماسح.", "error");
     } finally {
       if (btn) setBusy(btn, false);
     }
