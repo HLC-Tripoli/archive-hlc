@@ -1,0 +1,85 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+tone_instructions: "Plain, short sentences. Name the file and line, explain the impact, and suggest the fix. No praise, no filler."
+
+reviews:
+  profile: chill
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: true
+  sequence_diagrams: false
+  related_prs: true
+  suggested_labels: false
+  suggested_reviewers: false
+  path_filters:
+    - "!**/package-lock.json"
+    - "!**/*.png"
+    - "!**/*.ico"
+    - "!**/*.svg"
+    - "!**/*.jpg"
+    - "!**/*.jpeg"
+    - "!**/*.webp"
+  path_instructions:
+    - path: "backend/src/**/*.ts"
+      instructions: |
+        Enforce Fastify 5 strict TypeScript (ESM/NodeNext), JSON schema validation on inputs, CSRF/session checks, and server-side department isolation reloaded from PostgreSQL on every request.
+        Cross-department IDs must return 404. Errors should follow ApiError shape with clear Arabic messages and never leak filesystem paths, stack traces, or secrets.
+    - path: "backend/migrations/*.sql"
+      instructions: |
+        Migrations are checksum-verified and immutable once applied. Flag edits to existing migration files and verify new migrations are safe, ordered, and backward-compatible.
+    - path: "backend/src/services/storage/**/*.ts"
+      instructions: |
+        Check path-traversal defenses, symlink rejection, atomic temp-file cleanup in finally blocks, and no derivation of disk paths from client filenames.
+    - path: "backend/Dockerfile"
+      instructions: |
+        Keep runtime running as non-root uid 1000 (node), preserve pinned PDF/image optimization tools in the runtime stage, and never bake secrets into images.
+    - path: "{index.html,js/**/*.js,css/**/*.css}"
+      instructions: |
+        Frontend is framework-free Arabic RTL vanilla HTML/CSS/JS with no external CDN assets and strict CSP (avoid inline scripts/handlers).
+        When js/*.js or css/*.css changes, verify cache-busting query versions (?v=...) are updated in index.html.
+    - path: "deploy/angie/**/*"
+      instructions: |
+        Keep security headers and strict CSP intact on locations that define add_header. Never mount or expose /data/uploads or serve /uploads/ publicly.
+    - path: "docker-compose*.yml"
+      instructions: |
+        Production docker-compose.yml must contain no build: directives, pin project name: archive-hlc, reuse ARCHIVE_API_IMAGE for migrate, avoid publishing db/api ports, and mount uploads only into api.
+    - path: "scripts/**/*.sh"
+      instructions: |
+        Check quoting, error handling (set -euo pipefail), and ensure scripts never print secrets from .env files.
+    - path: ".github/workflows/**/*.yml"
+      instructions: |
+        Keep permissions minimal (contents: read globally, packages: write only on publish jobs). Verify PRs build without publishing and no secrets are exposed.
+  auto_review:
+    enabled: true
+    drafts: false
+    auto_incremental_review: false
+    base_branches:
+      - "main"
+    ignore_usernames:
+      - "dependabot[bot]"
+      - "github-actions[bot]"
+  tools:
+    actionlint:
+      enabled: true
+    yamllint:
+      enabled: true
+    hadolint:
+      enabled: true
+    gitleaks:
+      enabled: true
+    dotenvLint:
+      enabled: true
+    shellcheck:
+      enabled: true
+    markdownlint:
+      enabled: false
+
+chat:
+  auto_reply: true
+
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "AGENTS.md"
